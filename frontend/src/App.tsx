@@ -3,7 +3,7 @@ import { api, type Draft, type Flag, type Item, type Person, type Settings, type
 import { DraftsView } from "./components/DraftsView";
 import { FlagsView } from "./components/FlagsView";
 import { OverdueView } from "./components/OverdueView";
-import { Button, Card, StageBadge, fmtDate } from "./components/ui";
+import { Button, Card, StageBadge, fmtDate, providerLabel } from "./components/ui";
 
 type Tab = "overdue" | "drafts" | "flags";
 
@@ -12,6 +12,7 @@ interface Data { summary: Summary; settings: Settings; items: Item[]; people: Pe
 export default function App() {
   const [data, setData] = useState<Data | null>(null);
   const [aiMode, setAiMode] = useState<"live" | "stub" | null>(null);
+  const [providers, setProviders] = useState<string[]>([]);
   const [tab, setTab] = useState<Tab>("overdue");
   const [loading, setLoading] = useState<string | null>("Connecting…");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -27,7 +28,7 @@ export default function App() {
   // On load: check backend, and restore the last session if one was saved.
   useEffect(() => {
     api.health()
-      .then((h) => { setAiMode(h.ai_mode); return refresh().catch(() => setData(null)); })
+      .then((h) => { setAiMode(h.ai_mode); setProviders(h.providers ?? []); return refresh().catch(() => setData(null)); })
       .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(null));
   }, [refresh]);
@@ -84,7 +85,7 @@ export default function App() {
         <div className="ml-auto flex items-center gap-2">
           {aiMode && (
             <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${aiMode === "live" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`}>
-              {aiMode === "live" ? "AI: live (Gemini → Groq)" : "AI: STUB MODE (no key)"}
+              {aiMode === "live" ? `AI: live (${providers.map(providerLabel).join(" → ")})` : "AI: STUB MODE (no key)"}
             </span>
           )}
           <input ref={fileRef} type="file" accept=".xlsx" className="hidden"
@@ -104,7 +105,7 @@ export default function App() {
       {loading && <div className="rounded-md bg-stone-200 px-4 py-2 text-sm text-stone-700">{loading}</div>}
       {aiMode === "stub" && data && (
         <div className="rounded-md bg-amber-50 px-4 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
-          Stub mode: drafts come from a fixed template, not AI. Add GEMINI_API_KEY or GROQ_API_KEY to backend/.env and restart the backend.
+          Stub mode: drafts come from a fixed template, not AI. Add GEMINI_API_KEY, GROQ_API_KEY, ANTHROPIC_API_KEY or OPENAI_API_KEY to backend/.env and restart the backend.
         </div>
       )}
 

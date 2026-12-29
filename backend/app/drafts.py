@@ -124,12 +124,11 @@ Rules:
 - Return only the email body as plain text. No subject line, no markdown."""
 
 
-def ai_body(facts: dict, previous_errors: list[str]) -> str:
+def ai_body(facts: dict, previous_errors: list[str]) -> tuple[str, str]:
     prompt = "Facts:\n" + json.dumps(facts, indent=2)
     if previous_errors:
         prompt += "\n\nYour previous draft failed these checks; fix them:\n- " + "\n- ".join(previous_errors)
-    text, _provider = ai.complete(SYSTEM_PROMPT, prompt)
-    return text
+    return ai.complete(SYSTEM_PROMPT, prompt)  # (text, provider)
 
 
 # ---------- validation context ----------
@@ -182,7 +181,7 @@ def generate_for(state: AppState, person: Person) -> Optional[Draft]:
     errors: list[str] = []
     for attempt in (1, 2):
         try:
-            base.body = ai_body(facts, errors)
+            base.body, base.provider = ai_body(facts, errors)
         except ai.AIUnavailable as e:
             notes.append(f"AI unavailable ({e}); used fallback template.")
             break
@@ -199,7 +198,7 @@ def generate_for(state: AppState, person: Person) -> Optional[Draft]:
 
     if notes and "failed checks" in notes[-1]:
         notes.append("Used fallback template after retry.")
-    base.body, base.source, base.generation_notes = template_body(facts), "template", notes
+    base.body, base.source, base.generation_notes, base.provider = template_body(facts), "template", notes, None
     return revalidate(state, base)
 
 

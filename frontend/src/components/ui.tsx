@@ -38,8 +38,13 @@ export function FlagBadge({ type }: { type: FlagType }) {
   );
 }
 
-export function SourceBadge({ source }: { source: Draft["source"] }) {
-  if (source === "ai") return <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-xs font-semibold text-white">AI-written</span>;
+const PROVIDER_LABEL: Record<string, string> = {
+  gemini: "Gemini", groq: "Groq", anthropic: "Claude Haiku", openai: "OpenAI",
+};
+export const providerLabel = (p: string) => PROVIDER_LABEL[p] ?? p;
+
+export function SourceBadge({ source, provider }: { source: Draft["source"]; provider?: string | null }) {
+  if (source === "ai") return <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-xs font-semibold text-white">AI-written{provider ? ` · ${providerLabel(provider)}` : ""}</span>;
   if (source === "stub") return <span className="rounded bg-amber-500 px-1.5 py-0.5 text-xs font-semibold text-white">STUB · not AI</span>;
   return <span className="rounded bg-orange-600 px-1.5 py-0.5 text-xs font-semibold text-white">FALLBACK TEMPLATE</span>;
 }

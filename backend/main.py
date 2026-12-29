@@ -55,7 +55,7 @@ def _settings_out(s: AppState) -> dict:
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "ai_mode": ai.mode()}
+    return {"ok": True, "ai_mode": ai.mode(), "providers": ai.active_providers()}
 
 
 @app.post("/api/import")

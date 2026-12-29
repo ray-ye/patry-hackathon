@@ -32,7 +32,7 @@ export function DraftCard({ draft, person, items, onChange, onError }: {
           <h3 className="font-semibold text-stone-900">{draft.person}</h3>
           <StageBadge stage={draft.stage} />
           {internal && <span className="rounded bg-violet-100 px-1.5 py-0.5 text-xs font-medium text-violet-800">Internal</span>}
-          <span className="ml-auto"><SourceBadge source={draft.source} /></span>
+          <span className="ml-auto"><SourceBadge source={draft.source} provider={draft.provider} /></span>
         </div>
         <dl className="grid grid-cols-[3.5rem_1fr] gap-x-2 gap-y-0.5 text-sm">
           <dt className="text-stone-500">From</dt><dd>{draft.from_name}</dd>

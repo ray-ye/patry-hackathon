@@ -19,7 +19,7 @@ Twist: Promise Ledger + Reply Inbox after core works.
 Cut list: auth, real email sending, inbox/calendar integration, phone app, other file types, licence file.
 
 ## Stack
-React/Vite/TypeScript/Tailwind frontend; FastAPI/SQLite/openpyxl/Pydantic backend; Gemini API primary, Groq fallback, stub dev mode; keys only in backend/.env.
+React/Vite/TypeScript/Tailwind frontend; FastAPI/SQLite/openpyxl/Pydantic backend; Gemini API primary, Groq fallback, optional Anthropic (Claude Haiku) and OpenAI providers, stub dev mode; keys only in backend/.env.
 
 ## Lanes
 frontend/ = Teammate A + Claude; backend/ = Teammate B + Gemini; one-shot branch = reference only until verified.
@@ -33,13 +33,13 @@ What is built and real:
 - `backend/app/rules.py`: stage engine, `days_overdue`, flags, one person per actionable owner at their highest stage. The sender is the requester of the highest-stage item. CC is the escalation contact only on escalation. Thresholds come from Settings only.
 - `backend/app/drafts.py`: facts JSON goes to the AI body, then the validator; on failure, retry once with the errors, then the fallback template. Subject is deterministic. Approved and skipped drafts are never overwritten.
 - `backend/app/validator.py`: checks recipient, first name, every item ID, project, due date, blocking text (escalation), CC, foreign item IDs, dates not in the source data (notes dates like "Dec 11" allowed), invented deadlines (weekdays, "tomorrow", "within N days"…) and threatening/legal words. Runs again on every PM edit and before approve.
-- `backend/app/ai.py`: Gemini REST, then Groq REST, keys from env via header only. `AI_MODE=stub`, or no key, means stub.
+- `backend/app/ai.py`: provider chain over REST (no SDKs): Gemini, Groq, Anthropic (`claude-haiku-5-5`), OpenAI (`gpt-4.1-mini`). Order and selection via `AI_PROVIDERS`; models via `*_MODEL` env vars. Only providers with a key are tried. Keys are sent in headers only and never appear in errors. `AI_MODE=stub`, or no key, means stub. Each AI draft records `provider`, and the badge shows e.g. "AI-written · Claude Haiku".
 - `backend/app/store.py`: in-memory state snapshotted to SQLite (`backend/chaser.sqlite3`, gitignored).
 - `backend/tests/test_core.py`: 28 pytest tests, all passing. They cover stage boundaries (due today, exactly 7 days, 6 days), the interval read from Settings (7 → 10), sample counts, 24 overdue across 17 people, 14 drafts (4/6/4), Avery, Omar, Wesley, Felix, Bianca, Tara, wait/closed items never drafted, the validator, approve/skip/received, and the AI retry/fallback with a fake provider.
 - Frontend: upload, summary tiles, Overdue by project/person with Mark received, Drafts (friendly-vs-firm compare and all drafts; edit, save, approve, skip; add a missing email), Flags (with "Dates are correct" for Bianca). Loading, error and empty states are handled.
 
 What is stubbed/mocked:
-- No API key was available while this was built, so every draft on screen is **STUB · not AI** (the template). The real Gemini/Groq calls are written but have **never run against the live APIs**. The retry/fallback logic is tested only with a fake provider.
+- No API key was available while this was built, so every draft on screen is **STUB · not AI** (the template). The real Gemini/Groq/Anthropic/OpenAI calls are written, and their request shapes are unit-tested with a faked HTTP layer, but they have **never run against the live APIs**. The retry/fallback logic is tested only with a fake provider.
 - Reply Inbox / Promise Ledger: not started.
 
 How to run: see README. Backend `uvicorn main:app --reload --port 8000` from backend/ with the venv active. Frontend `npm run dev` from frontend/ (Vite proxies /api to :8000).
@@ -53,7 +53,7 @@ Mismatches vs CONTRACT.md (the contract was not edited; both humans should decid
 1. **Felix missing email:** CONTRACT says "no draft is generated" for people with missing email. INSTRUCTIONS say to draft OI-019 and block approval until the PM adds an address. The prototype follows INSTRUCTIONS: draft with `to: null`, validation error, approve returns 409, and PATCH accepts `to`. So the drafts count is 14, not 13.
 2. **New flag type `mixed_requesters`** (Avery), not in the contract's flag enum.
 3. **Flag `item_id` can be null** (`mixed_requesters` is person-level). `missing_escalation` uses the escalation item ID (OI-011, OI-029).
-4. **Additive fields:** `settings` on /api/import and /api/summary; `date_received` on items; `from_name`, `draft_item_ids` and `cc_names` on people; `generation_notes` and `edited` on drafts; `ai_mode` on draft list responses.
+4. **Additive fields:** `settings` on /api/import and /api/summary; `date_received` on items; `from_name`, `draft_item_ids` and `cc_names` on people; `generation_notes`, `edited` and `provider` on drafts; `ai_mode` on draft list responses; `providers` on /api/health.
 5. **Additive endpoints:** `GET /api/health`, `GET /api/flags`, `GET /api/drafts` (list without regenerating), `POST /api/items/{id}/confirm-dates` (Bianca), `PATCH /api/drafts/{id}` accepts optional `to`.
 6. **Approve on invalid draft** returns 409 `{error}`. The contract doesn't specify this.
 7. **Bianca:** /api/people `item_ids` includes OI-032, but the draft's `item_ids` excludes it until confirm-dates.
