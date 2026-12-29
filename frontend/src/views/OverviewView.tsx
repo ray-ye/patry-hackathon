@@ -1,17 +1,19 @@
 import { ArrowRight, FileXls, UploadSimple } from "@phosphor-icons/react";
 import { useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { ColumnChart, HBarChart, type Datum } from "../components/charts";
-import { Button, InlineError, PageHeader, PageSkeleton, Panel, StageBadge, focusRing } from "../components/ui";
+import { Link } from "react-router-dom";
+import { ColumnChart, HBarChart, PieChart, type Datum } from "../components/charts";
+import { Button, InlineError, PageHeader, PageSkeleton, Panel, StageBadge, focusRing, interactive } from "../components/ui";
 import { fmtDate, fmtNum, OVERDUE_STAGES, plural, STAGE_LABEL, STAGE_RANK } from "../lib/format";
 import { useData } from "../state/data";
 
-const AGE_BUCKETS: { label: string; min: number; max: number }[] = [
-  { label: "1-7 days", min: 1, max: 7 },
-  { label: "8-14 days", min: 8, max: 14 },
-  { label: "15-21 days", min: 15, max: 21 },
-  { label: "22+ days", min: 22, max: Infinity },
+// Colors scale from calm to urgent; the tokens live in index.css for both modes.
+const AGE_BUCKETS: { label: string; min: number; max: number; color: string }[] = [
+  { label: "1-7 days", min: 1, max: 7, color: "var(--chart-age-1)" },
+  { label: "8-14 days", min: 8, max: 14, color: "var(--chart-age-2)" },
+  { label: "15-21 days", min: 15, max: 21, color: "var(--chart-age-3)" },
+  { label: "22+ days", min: 22, max: Infinity, color: "var(--chart-age-4)" },
 ];
+const CATEGORY_COLORS = 8;
 
 /** Upload control shared by the empty state and the loaded header. */
 function UploadButton({ variant = "primary", label }: { variant?: "primary" | "secondary"; label: string }) {
@@ -39,7 +41,6 @@ function UploadButton({ variant = "primary", label }: { variant?: "primary" | "s
 
 export function OverviewView() {
   const { status, error, summary, settings, today, items, people, drafts, flags, refresh } = useData();
-  const { skin } = useParams();
 
   if (status === "loading") return <PageSkeleton />;
   if (status === "error") {
@@ -76,10 +77,13 @@ export function OverviewView() {
 
   const overdue = items.filter((i) => OVERDUE_STAGES.includes(i.stage));
   const overduePeople = new Set(overdue.map((i) => i.owed_by)).size;
-  const byStage: Datum[] = OVERDUE_STAGES.map((s) => ({ label: STAGE_LABEL[s], value: summary[s] }));
+  const byStage: Datum[] = OVERDUE_STAGES.map((s) => ({ label: STAGE_LABEL[s], value: summary[s], color: `var(--chart-${s})` }));
   const projects = [...new Set(overdue.map((i) => i.project))].sort();
-  const byProject: Datum[] = projects.map((p) => ({ label: p.replace(/^Project /, ""), value: overdue.filter((i) => i.project === p).length, detail: p }));
-  const byAge: Datum[] = AGE_BUCKETS.map((b) => ({ label: b.label, value: overdue.filter((i) => (i.days_overdue ?? 0) >= b.min && (i.days_overdue ?? 0) <= b.max).length }));
+  const byProject: Datum[] = projects.map((p, i) => ({
+    label: p.replace(/^Project /, ""), value: overdue.filter((it) => it.project === p).length, detail: p,
+    color: `var(--chart-cat-${(i % CATEGORY_COLORS) + 1})`,
+  }));
+  const byAge: Datum[] = AGE_BUCKETS.map((b) => ({ label: b.label, color: b.color, value: overdue.filter((i) => (i.days_overdue ?? 0) >= b.min && (i.days_overdue ?? 0) <= b.max).length }));
   const stageCount = (s: string) => people.filter((p) => p.stage === s).length;
   const pending = drafts.filter((d) => d.status === "draft").length;
   const approved = drafts.filter((d) => d.status === "approved").length;
@@ -110,34 +114,35 @@ export function OverviewView() {
       </Panel>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Kpi label="Overdue items" value={overdue.length} note={`across ${plural(overduePeople, "person", "people")}`} strong to={`/${skin}/overdue`} />
+        <Kpi label="Overdue items" value={overdue.length} note={`across ${plural(overduePeople, "person", "people")}`} strong to="/overdue" />
         <Kpi label="People to email" value={people.length}
-          note={`${stageCount("escalate")} escalate, ${stageCount("reminder_2")} firm, ${stageCount("reminder_1")} friendly`} to={`/${skin}/drafts`} />
-        <Kpi label="Drafts" value={drafts.length} note={drafts.length ? `${pending} to review, ${approved} approved` : "None yet. Use Auto draft all."} to={`/${skin}/drafts`} />
-        <Kpi label="Data flags" value={flags.length} note={`${fmtNum(summary.archived)} items archived`} to={`/${skin}/flags`} />
+          note={`${stageCount("escalate")} escalate, ${stageCount("reminder_2")} firm, ${stageCount("reminder_1")} friendly`} to="/drafts" />
+        <Kpi label="Drafts" value={drafts.length} note={drafts.length ? `${pending} to review, ${approved} approved` : "None yet. Use Auto draft all."} to="/drafts" />
+        <Kpi label="Data flags" value={flags.length} note={`${fmtNum(summary.archived)} items archived`} to="/flags" />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Panel className="p-5">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Panel className="min-w-0 p-5">
           <ChartHead title="Overdue by stage" sub={`${summary.no_due_date} more open item${summary.no_due_date === 1 ? "" : "s"} with no due date`} />
           <HBarChart data={byStage} caption="Overdue items by stage" unit="items" />
         </Panel>
         <Panel className="p-5">
-          <ChartHead title="Overdue by project" sub={`${projects.length} projects`} />
-          <ColumnChart data={byProject} caption="Overdue items by project" unit="items" />
+          <ChartHead title="Overdue by project" sub={`${plural(projects.length, "project")} with overdue items`} />
+          <PieChart data={byProject} caption="Overdue items by project" unit="items" totalLabel="overdue items" />
         </Panel>
         <Panel className="p-5">
           <ChartHead title="How late" sub="Days past the due date" />
           <ColumnChart data={byAge} caption="Overdue items by days late" unit="items" />
         </Panel>
-        <Panel className="flex flex-col">
+        <Panel className="flex min-w-0 flex-col">
           <div className="flex items-baseline justify-between px-5 pt-5">
             <ChartHead title="Who to chase first" sub="Highest stage, then most overdue" />
-            <Link to={`/${skin}/drafts`} className={`inline-flex items-center gap-1 rounded-btn text-sm font-medium text-accent hover:underline ${focusRing}`}>
-              Drafts<ArrowRight size={14} aria-hidden="true" />
+            <Link to="/drafts" className={`group inline-flex items-center gap-1 rounded-btn px-1.5 py-0.5 text-sm font-medium text-accent hover:bg-accent-soft ${interactive} ${focusRing}`}>
+              Drafts<ArrowRight size={14} aria-hidden="true" className="transition-[translate] duration-150 motion-safe:group-hover:translate-x-0.5" />
             </Link>
           </div>
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[26rem] text-sm">
             <thead><tr className="text-left text-xs text-muted">
               <th scope="col" className="px-5 py-2 font-medium">Person</th>
               <th scope="col" className="px-2 py-2 font-medium">Stage</th>
@@ -156,6 +161,7 @@ export function OverviewView() {
               ))}
             </tbody>
           </table>
+          </div>
           {people.length === 0 && <p className="px-5 py-6 text-sm text-muted">Nobody needs an email right now.</p>}
         </Panel>
       </div>
@@ -174,8 +180,11 @@ function ChartHead({ title, sub }: { title: string; sub: string }) {
 
 function Kpi({ label, value, note, to, strong }: { label: string; value: number; note: string; to: string; strong?: boolean }) {
   return (
-    <Link to={to} className={`group rounded-card border border-line bg-surface p-4 shadow-card transition-colors hover:border-line-strong ${focusRing}`}>
-      <p className="text-sm text-muted">{label}</p>
+    <Link to={to} className={`group rounded-card border border-line bg-surface p-4 shadow-card hover:border-line-strong hover:shadow-lift motion-safe:hover:-translate-y-0.5 ${interactive} ${focusRing}`}>
+      <p className="flex items-center justify-between gap-2 text-sm text-muted">
+        {label}
+        <ArrowRight size={14} aria-hidden="true" className="shrink-0 opacity-0 transition-[opacity,translate] duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-safe:group-hover:translate-x-0.5" />
+      </p>
       <p className={`display tnum mt-1 text-3xl ${strong ? "text-danger" : "text-ink"}`}>{fmtNum(value)}</p>
       <p className="mt-1 truncate text-xs text-muted">{note}</p>
     </Link>

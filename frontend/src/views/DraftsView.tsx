@@ -1,15 +1,33 @@
-import { CheckCircle, EnvelopeSimple, PencilSimple, Prohibit, Sparkle, WarningCircle } from "@phosphor-icons/react";
+import { CheckCircle, EnvelopeSimple, MagnifyingGlass, PencilSimple, Prohibit, Sparkle, WarningCircle } from "@phosphor-icons/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { Draft, Item, Person } from "../api";
 import {
-  Button, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, Segmented, SelectField, SourceBadge, StageBadge,
+  Button, buttonClass, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, Segmented, SelectField, SourceBadge, StageBadge,
   StatusPill, ValidationPill, focusRing,
 } from "../components/ui";
-import { plural, STAGE_LABEL, STAGE_RANK } from "../lib/format";
+import { EMAIL_STAGES, fmtNum, plural, STAGE_LABEL, STAGE_RANK } from "../lib/format";
 import { useData } from "../state/data";
 
 type Tab = "review" | "compare";
+type DraftSort = "queue" | "severity" | "person" | "items";
+type StatusFilter = "" | Draft["status"];
+
+const DRAFT_SORTS: { value: DraftSort; label: string }[] = [
+  { value: "queue", label: "Review queue" },
+  { value: "severity", label: "Stage severity" },
+  { value: "person", label: "Person (A-Z)" },
+  { value: "items", label: "Item count" },
+];
+
+const bySeverity = (a: Draft, b: Draft) => STAGE_RANK[a.stage] - STAGE_RANK[b.stage] || a.person.localeCompare(b.person);
+const DRAFT_COMPARE: Record<DraftSort, (a: Draft, b: Draft) => number> = {
+  // To review first, then most severe, then name.
+  queue: (a, b) => Number(a.status !== "draft") - Number(b.status !== "draft") || bySeverity(a, b),
+  severity: bySeverity,
+  person: (a, b) => a.person.localeCompare(b.person),
+  items: (a, b) => b.item_ids.length - a.item_ids.length || bySeverity(a, b),
+};
 
 /** Friendly default prefers an internal person (shorter, informal); firm prefers an escalation with a CC. */
 function defaultPair(all: Draft[], people: Person[]): [string, string] {
@@ -25,7 +43,6 @@ function defaultPair(all: Draft[], people: Person[]): [string, string] {
 export function DraftsView() {
   const data = useData();
   const { status, error, drafts, people, items, refresh } = data;
-  const { skin } = useParams();
   const [params, setParams] = useSearchParams();
   const tab = (params.get("tab") as Tab) || "review";
   const [drafting, setDrafting] = useState(false);
@@ -39,13 +56,25 @@ export function DraftsView() {
     return () => window.removeEventListener("beforeunload", onUnload);
   }, []);
 
-  const sorted = useMemo(
-    () => [...drafts].sort((a, b) =>
-      Number(a.status !== "draft") - Number(b.status !== "draft") || STAGE_RANK[a.stage] - STAGE_RANK[b.stage] || a.person.localeCompare(b.person)),
-    [drafts],
-  );
+  // Review list filters live in the URL, like the Overdue page.
+  const q = params.get("q") ?? "";
+  const stageFilter = params.get("stage") ?? "";
+  const statusFilter = (params.get("status") ?? "") as StatusFilter;
+  const sort = (params.get("sort") as DraftSort) || "queue";
+
+  const sorted = useMemo(() => [...drafts].sort(DRAFT_COMPARE.queue), [drafts]);
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const personByName = useMemo(() => new Map(people.map((p) => [p.name, p])), [people]);
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return drafts
+      .filter((d) => !stageFilter || d.stage === stageFilter)
+      .filter((d) => !statusFilter || d.status === statusFilter)
+      .filter((d) => !needle || [d.person, personByName.get(d.person)?.organisation, d.subject, ...d.item_ids]
+        .some((v) => v?.toLowerCase().includes(needle)))
+      .sort(DRAFT_COMPARE[sort] ?? DRAFT_COMPARE.queue);
+  }, [drafts, q, stageFilter, statusFilter, sort, personByName]);
+  const filtersOn = Boolean(q || stageFilter || statusFilter || sort !== "queue");
 
   const setParam = (updates: Record<string, string | null>) => {
     if (dirty.current && !window.confirm("Discard your unsaved edits to this draft?")) return;
@@ -64,7 +93,7 @@ export function DraftsView() {
   if (status === "error") return <InlineError message={error ?? "Couldn't load drafts."} action={<Button size="sm" onClick={() => void refresh()}>Retry</Button>} />;
   if (status === "empty") {
     return <EmptyState title="No register loaded" body="Upload the Excel register on the Overview page first."
-      action={<Link to={`/${skin}`} className={`rounded-btn bg-cta px-3.5 py-2 text-sm font-medium text-cta-ink hover:bg-cta-hover ${focusRing}`}>Go to Overview</Link>} />;
+      action={<Link to="/" className={buttonClass("primary")}>Go to Overview</Link>} />;
   }
 
   const counts = {
@@ -96,7 +125,34 @@ export function DraftsView() {
       ) : tab === "compare" ? (
         <Compare drafts={sorted} people={people} itemById={itemById} params={params} setParam={setParam} dirty={dirty} />
       ) : (
-        <Review drafts={sorted} itemById={itemById} personByName={personByName} selectedId={params.get("draft")} setParam={setParam} dirty={dirty} />
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative flex min-w-[14rem] flex-1 items-center sm:flex-none">
+              <span className="sr-only">Search drafts</span>
+              <MagnifyingGlass size={16} className="pointer-events-none absolute left-3 text-muted" aria-hidden="true" />
+              <input type="search" name="q" value={q} onChange={(e) => setParam({ q: e.target.value })} autoComplete="off" spellCheck={false}
+                placeholder="Search person, subject, ID…"
+                className="w-full rounded-input border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink transition-[border-color] duration-150 placeholder:text-muted hover:border-line-strong focus-visible:outline-2 focus-visible:outline-accent sm:w-72" />
+            </label>
+            <SelectField name="stage" label="Stage" value={stageFilter} onChange={(v) => setParam({ stage: v })}
+              options={[{ value: "", label: "All" }, ...EMAIL_STAGES.map((st) => ({ value: st, label: STAGE_LABEL[st] }))]} />
+            <SelectField name="status" label="Status" value={statusFilter} onChange={(v) => setParam({ status: v })}
+              options={[{ value: "", label: "All" }, { value: "draft", label: "To review" }, { value: "approved", label: "Approved" }, { value: "skipped", label: "Skipped" }]} />
+            <SelectField name="sort" label="Sort" value={sort} onChange={(v) => setParam({ sort: v === "queue" ? null : v })} options={DRAFT_SORTS} />
+            {filtersOn && (
+              <Button variant="ghost" size="sm" onClick={() => setParam({ q: null, stage: null, status: null, sort: null })}>Clear filters</Button>
+            )}
+            <p className="tnum ml-auto text-xs text-muted" aria-live="polite">
+              {filtered.length === drafts.length ? `${plural(drafts.length, "draft")}` : `Showing ${fmtNum(filtered.length)} of ${plural(drafts.length, "draft")}`}
+            </p>
+          </div>
+          {filtered.length === 0 ? (
+            <EmptyState title="No drafts match these filters" body="Try a different search, stage or status."
+              action={<Button onClick={() => setParam({ q: null, stage: null, status: null, sort: null })}>Clear filters</Button>} />
+          ) : (
+            <Review drafts={filtered} itemById={itemById} personByName={personByName} selectedId={params.get("draft")} setParam={setParam} dirty={dirty} />
+          )}
+        </div>
       )}
     </div>
   );
@@ -117,7 +173,7 @@ function Review({ drafts, itemById, personByName, selectedId, setParam, dirty }:
             return (
               <li key={d.id}>
                 <button type="button" onClick={() => setParam({ draft: d.id })} aria-current={active ? "true" : undefined}
-                  className={`block w-full px-4 py-3 text-left transition-colors ${focusRing} ${active ? "bg-surface-2 shadow-[inset_3px_0_0_var(--accent)]" : "hover:bg-surface-2/60"}`}>
+                  className={`block w-full cursor-pointer px-4 py-3 text-left transition-[background-color,box-shadow] duration-150 ${focusRing} ${active ? "bg-surface-2 shadow-[inset_3px_0_0_var(--accent)]" : "hover:bg-surface-2/70 hover:shadow-[inset_3px_0_0_var(--line-strong)]"}`}>
                   <span className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate font-medium text-ink">{d.person}</span>
                     <StatusPill status={d.status} />
@@ -241,7 +297,7 @@ function DraftDetail({ draft, itemById, person, onDirty }:
               <textarea id={bodyId} name="body" value={body} onChange={(e) => setBody(e.target.value)} autoComplete="off"
                 rows={Math.min(22, Math.max(8, body.split("\n").length + 2))}
                 className="w-full rounded-input border border-line-strong bg-surface px-3 py-2 text-sm leading-relaxed text-ink focus-visible:outline-2 focus-visible:outline-accent" />
-              <p className="text-xs text-muted">Saving re-runs the checks below.</p>
+              <p className="text-xs text-muted">Saving re-runs the checks. Any problems show here.</p>
             </div>
           </>
         ) : (
@@ -251,13 +307,9 @@ function DraftDetail({ draft, itemById, person, onDirty }:
           </>
         )}
 
-        {draft.validation.ok ? (
-          <p className="flex items-start gap-2 text-xs text-ok">
-            <CheckCircle size={16} weight="fill" className="shrink-0" aria-hidden="true" />
-            Checks passed: right person, items, projects and due dates{draft.stage === "escalate" ? ", blocking impact and CC" : ""}. No invented dates or legal language.
-          </p>
-        ) : (
-          <div className="rounded-input bg-danger-soft px-3 py-2 text-xs text-danger">
+        {/* Only failures are shown. They explain why Approve is disabled. */}
+        {!draft.validation.ok && (
+          <div role="alert" className="rounded-input bg-danger-soft px-3 py-2 text-xs text-danger">
             <p className="flex items-center gap-1.5 font-semibold"><WarningCircle size={14} weight="fill" aria-hidden="true" />Fix before approving</p>
             <ul className="mt-1 list-inside list-disc space-y-0.5">{draft.validation.errors.map((e) => <li key={e}>{e}</li>)}</ul>
           </div>

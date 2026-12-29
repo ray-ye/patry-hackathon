@@ -2,8 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, ApiError, type AutoDraftResult, type Draft, type Flag, type Item, type Person, type Settings, type Summary } from "../api";
 import { useHints } from "./hints";
 
-// One shared data layer for all three skins. It sits above the router, so moving
-// between /intercom, /ibm and /mastercard keeps the loaded register and drafts.
+// One shared data layer. It sits above the router, so moving between pages keeps
+// the loaded register and drafts.
 
 type Status = "loading" | "empty" | "ready" | "error";
 

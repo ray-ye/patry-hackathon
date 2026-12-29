@@ -1,24 +1,45 @@
-import { CheckCircle, Robot, Warning, WarningCircle, X } from "@phosphor-icons/react";
+import { Robot, Warning, WarningCircle, X } from "@phosphor-icons/react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import type { Draft, FlagType, Stage } from "../api";
 import { FLAG_LABEL, PROVIDER_LABEL, STAGE_LABEL } from "../lib/format";
 
 export const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
+/**
+ * Shared press feedback for anything clickable: pointer cursor, a short colour and
+ * shadow transition, and a slight press-in. Movement is motion-safe only, so it is
+ * skipped under prefers-reduced-motion. Properties are listed, never "all".
+ */
+export const interactive =
+  "cursor-pointer transition-[background-color,color,border-color,box-shadow,scale,translate] duration-150 ease-out motion-safe:active:scale-[0.98]";
+
 type Variant = "primary" | "secondary" | "ghost" | "danger";
+// enabled: keeps hover styling off disabled buttons, which show a not-allowed cursor instead.
 const VARIANT: Record<Variant, string> = {
-  primary: "bg-cta text-cta-ink hover:bg-cta-hover border border-transparent",
-  secondary: "bg-surface text-ink border border-line-strong hover:bg-surface-2",
-  ghost: "text-ink-2 border border-transparent hover:bg-surface-2 hover:text-ink",
-  danger: "bg-surface text-danger border border-line-strong hover:bg-danger-soft",
+  primary: "bg-cta text-cta-ink border border-transparent enabled:hover:bg-cta-hover enabled:hover:shadow-lift motion-safe:enabled:hover:-translate-y-px",
+  secondary: "bg-surface text-ink border border-line-strong enabled:hover:border-muted enabled:hover:bg-surface-2 enabled:hover:shadow-lift motion-safe:enabled:hover:-translate-y-px",
+  ghost: "text-ink-2 border border-transparent enabled:hover:bg-surface-2 enabled:hover:text-ink",
+  danger: "bg-surface text-danger border border-line-strong enabled:hover:border-danger/40 enabled:hover:bg-danger-soft",
 };
+// Same looks for links styled as buttons (links have no disabled state). Written out in
+// full because Tailwind only generates class names it finds literally in the source.
+const LINK_VARIANT: Record<"primary" | "secondary", string> = {
+  primary: "bg-cta text-cta-ink border border-transparent hover:bg-cta-hover hover:shadow-lift motion-safe:hover:-translate-y-px",
+  secondary: "bg-surface text-ink border border-line-strong hover:border-muted hover:bg-surface-2 hover:shadow-lift motion-safe:hover:-translate-y-px",
+};
+const SIZE = { sm: "px-2.5 py-1 text-[13px]", md: "px-3.5 py-2 text-sm" };
+
+/** Button look as a class string, for links that should look like buttons. */
+export function buttonClass(variant: "primary" | "secondary" = "secondary", size: "sm" | "md" = "md") {
+  const v = LINK_VARIANT[variant];
+  return `inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn font-medium ${interactive} ${SIZE[size]} ${v} ${focusRing}`;
+}
 
 export function Button({ variant = "secondary", size = "md", className = "", children, ...rest }:
   ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "sm" | "md" }) {
-  const pad = size === "sm" ? "px-2.5 py-1 text-[13px]" : "px-3.5 py-2 text-sm";
   return (
     <button type="button" {...rest}
-      className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn font-medium transition-[background-color,color,border-color,transform] active:translate-y-px disabled:pointer-events-none disabled:opacity-45 ${pad} ${VARIANT[variant]} ${focusRing} ${className}`}>
+      className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-btn font-medium ${interactive} disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100 ${SIZE[size]} ${VARIANT[variant]} ${focusRing} ${className}`}>
       {children}
     </button>
   );
@@ -59,12 +80,10 @@ export function SourceBadge({ draft }: { draft: Pick<Draft, "source" | "provider
   );
 }
 
+/** Shown only when a draft fails its checks. A passing draft needs no badge. */
 export function ValidationPill({ ok, count }: { ok: boolean; count: number }) {
-  return ok ? (
-    <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-ok">
-      <CheckCircle size={14} weight="fill" aria-hidden="true" />Checks passed
-    </span>
-  ) : (
+  if (ok) return null;
+  return (
     <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-danger">
       <WarningCircle size={14} weight="fill" aria-hidden="true" />{count} issue{count === 1 ? "" : "s"}
     </span>
@@ -116,7 +135,7 @@ export function InlineError({ message, onDismiss, action }: { message: string; o
       <p className="min-w-0 flex-1 break-words">{message}</p>
       {action}
       {onDismiss && (
-        <button type="button" onClick={onDismiss} aria-label="Dismiss error" className={`rounded-btn p-0.5 hover:bg-danger/10 ${focusRing}`}>
+        <button type="button" onClick={onDismiss} aria-label="Dismiss error" className={`rounded-btn p-0.5 hover:bg-danger/10 ${interactive} ${focusRing}`}>
           <X size={16} aria-hidden="true" />
         </button>
       )}
@@ -145,7 +164,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
     <div role="radiogroup" aria-label={label} className="inline-flex rounded-btn border border-line bg-surface-2 p-0.5">
       {options.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}
-          className={`rounded-btn px-3 py-1.5 text-sm font-medium transition-colors ${focusRing} ${value === o.value ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-ink"}`}>
+          className={`rounded-btn px-3 py-1.5 text-sm font-medium ${interactive} ${focusRing} ${value === o.value ? "bg-surface text-ink shadow-sm" : "text-muted hover:bg-surface hover:text-ink"}`}>
           {o.label}
         </button>
       ))}
@@ -157,7 +176,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
 export function SelectField({ label, value, onChange, options, name }:
   { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; name: string }) {
   return (
-    <label className="inline-flex items-center gap-2 rounded-input border border-line bg-surface py-1 pl-3 pr-1 text-sm focus-within:outline-2 focus-within:outline-accent">
+    <label className="inline-flex cursor-pointer items-center gap-2 rounded-input border border-line bg-surface py-1 pl-3 pr-1 text-sm transition-[border-color] duration-150 hover:border-line-strong focus-within:outline-2 focus-within:outline-accent">
       <span className="whitespace-nowrap text-muted">{label}</span>
       <select name={name} value={value} onChange={(e) => onChange(e.target.value)} autoComplete="off"
         className="max-w-[16rem] cursor-pointer truncate rounded-input bg-transparent py-1 pr-1 text-ink outline-none">

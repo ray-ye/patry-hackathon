@@ -3,11 +3,11 @@
 /*
   Theming model
   -------------
-  Every component uses semantic tokens (bg-canvas, text-ink, rounded-card, ...).
-  The values come from CSS custom properties set per skin ([data-skin]) and per
-  mode ([data-theme]) on <html>. Three skins x two modes, one component tree.
-  Tailwind v4 maps the tokens to utilities through @theme inline below; there is
-  no tailwind.config.js.
+  One editorial theme, two modes. Every component uses semantic tokens
+  (bg-canvas, text-ink, rounded-card, ...). The values are CSS custom properties
+  on :root (light) and [data-theme="dark"] (dark), so swapping the palette later
+  means editing this file only. Tailwind v4 maps the tokens to utilities through
+  @theme inline below; there is no tailwind.config.js.
 */
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
@@ -38,23 +38,22 @@
   --color-side-active: var(--side-active);
   --color-side-active-ink: var(--side-active-ink);
   --color-side-line: var(--side-line);
-  --color-chart: var(--chart);
 
   --radius-btn: var(--r-btn);
   --radius-card: var(--r-card);
   --radius-input: var(--r-input);
   --radius-badge: var(--r-badge);
-  --radius-panel: var(--r-panel);
 
   --font-sans: var(--f-body);
   --font-mono: var(--f-mono);
 
   --shadow-card: var(--sh-card);
+  --shadow-lift: var(--sh-lift);
   --shadow-float: var(--sh-float);
 }
 
-/* ---------- Skin: editorial (route /intercom). Cream canvas, white cards, charcoal CTA, orange accent. ---------- */
-[data-skin="intercom"] {
+/* ---------- Editorial theme, light. Cream canvas, white cards, charcoal CTA, orange accent. ---------- */
+:root {
   --f-body: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --f-mono: "Geist Mono Variable", ui-monospace, monospace;
   --display-weight: 500;
@@ -63,7 +62,6 @@
   --r-card: 12px;
   --r-input: 8px;
   --r-badge: 4px;
-  --r-panel: 0px;
 
   --canvas: #f5f1ec;
   --surface: #ffffff;
@@ -84,11 +82,34 @@
   --side-active: #ffffff;
   --side-active-ink: #111111;
   --side-line: #e7e2db;
-  --chart: #e04e00;
   --sh-card: none;
-  --sh-float: 0 12px 32px rgb(17 17 17 / 0.12);
+  --sh-lift: 0 6px 18px rgb(60 44 30 / 0.10);
+  --sh-float: 0 12px 32px rgb(60 44 30 / 0.14);
+
+  /* Chart colors: dark-shade pastels. Each passes 4:1 or better on --surface. */
+  /* Urgency, most to least: escalate > firm > friendly > waiting. */
+  --chart-escalate: #a8433f;
+  --chart-reminder_2: #b5612b;
+  --chart-reminder_1: #9a7a22;
+  --chart-wait: #62786f;
+  /* Overdue age, calm to urgent. */
+  --chart-age-1: #3f7186;
+  --chart-age-2: #9a7a22;
+  --chart-age-3: #b5612b;
+  --chart-age-4: #a8433f;
+  /* Projects: categorical, no urgency meaning. Cycles after 8. */
+  --chart-cat-1: #3d7a78;
+  --chart-cat-2: #7a5a88;
+  --chart-cat-3: #5f7a3a;
+  --chart-cat-4: #4f6596;
+  --chart-cat-5: #a0566a;
+  --chart-cat-6: #8a6a3f;
+  --chart-cat-7: #5a6b7a;
+  --chart-cat-8: #8f5a3c;
 }
-[data-skin="intercom"][data-theme="dark"] {
+
+/* ---------- Editorial theme, dark. ---------- */
+[data-theme="dark"] {
   --canvas: #141413;
   --surface: #1c1c1b;
   --surface-2: #232322;
@@ -108,126 +129,26 @@
   --side-active: #232322;
   --side-active-ink: #f5f1ec;
   --side-line: #2e2e2c;
-  --chart: #f2692a;
+  --sh-lift: 0 6px 18px rgb(0 0 0 / 0.40);
   --sh-float: 0 12px 32px rgb(0 0 0 / 0.5);
-}
 
-/* ---------- Skin: enterprise (route /ibm). Flat, square, hairlines, single blue accent, dark side nav. ---------- */
-[data-skin="ibm"] {
-  --f-body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
-  --f-mono: "IBM Plex Mono", ui-monospace, monospace;
-  --display-weight: 300;
-  --display-tracking: 0;
-  --r-btn: 0px;
-  --r-card: 0px;
-  --r-input: 0px;
-  --r-badge: 999px;
-  --r-panel: 0px;
-
-  --canvas: #f4f4f4;
-  --surface: #ffffff;
-  --surface-2: #f4f4f4;
-  --line: #e0e0e0;
-  --line-strong: #c6c6c6;
-  --ink: #161616;
-  --ink-2: #393939;
-  --muted: #525252;
-  --accent: #0f62fe;
-  --accent-soft: #edf5ff;
-  --cta: #0f62fe;
-  --cta-ink: #ffffff;
-  --cta-hover: #0050e6;
-  --side: #161616;
-  --side-ink: #f4f4f4;
-  --side-muted: #c6c6c6;
-  --side-active: #393939;
-  --side-active-ink: #ffffff;
-  --side-line: #393939;
-  --chart: #0f62fe;
-  --sh-card: none;
-  --sh-float: 0 2px 6px rgb(0 0 0 / 0.3);
-}
-[data-skin="ibm"][data-theme="dark"] {
-  --canvas: #161616;
-  --surface: #262626;
-  --surface-2: #2e2e2e;
-  --line: #393939;
-  --line-strong: #525252;
-  --ink: #f4f4f4;
-  --ink-2: #c6c6c6;
-  --muted: #a8a8a8;
-  --accent: #78a9ff;
-  --accent-soft: #001d6c;
-  --cta: #0f62fe;
-  --cta-ink: #ffffff;
-  --cta-hover: #0353e9;
-  --side: #0b0b0b;
-  --side-ink: #f4f4f4;
-  --side-muted: #a8a8a8;
-  --side-active: #262626;
-  --side-active-ink: #ffffff;
-  --side-line: #262626;
-  --chart: #4589ff;
-}
-
-/* ---------- Skin: rounded (route /mastercard). Warm canvas, pill buttons, large radii, floating panels. ---------- */
-[data-skin="mastercard"] {
-  --f-body: "Sofia Sans", Arial, sans-serif;
-  --f-mono: "Geist Mono Variable", ui-monospace, monospace;
-  --display-weight: 500;
-  --display-tracking: -0.02em;
-  --r-btn: 20px;
-  --r-card: 28px;
-  --r-input: 20px;
-  --r-badge: 999px;
-  --r-panel: 28px;
-
-  --canvas: #f3f0ee;
-  --surface: #fcfbfa;
-  --surface-2: #f4f1ee;
-  --line: #e6e0da;
-  --line-strong: #d1cdc7;
-  --ink: #141413;
-  --ink-2: #262627;
-  --muted: #5f5f5f;
-  --accent: #b03b00;
-  --accent-soft: #fbe5d8;
-  --cta: #141413;
-  --cta-ink: #f3f0ee;
-  --cta-hover: #34332f;
-  --side: #ffffff;
-  --side-ink: #141413;
-  --side-muted: #5f5f5f;
-  --side-active: #141413;
-  --side-active-ink: #f3f0ee;
-  --side-line: #ece7e2;
-  --chart: #cf4500;
-  --sh-card: 0 24px 48px rgb(20 20 19 / 0.06);
-  --sh-float: 0 4px 24px rgb(20 20 19 / 0.08);
-}
-[data-skin="mastercard"][data-theme="dark"] {
-  --canvas: #141413;
-  --surface: #1e1d1b;
-  --surface-2: #262523;
-  --line: #33312e;
-  --line-strong: #45423e;
-  --ink: #f3f0ee;
-  --ink-2: #d9d4ce;
-  --muted: #a39e97;
-  --accent: #f37338;
-  --accent-soft: #3b2217;
-  --cta: #f3f0ee;
-  --cta-ink: #141413;
-  --cta-hover: #dcd7d1;
-  --side: #1e1d1b;
-  --side-ink: #f3f0ee;
-  --side-muted: #a39e97;
-  --side-active: #f3f0ee;
-  --side-active-ink: #141413;
-  --side-line: #33312e;
-  --chart: #f37338;
-  --sh-card: 0 24px 48px rgb(0 0 0 / 0.35);
-  --sh-float: 0 4px 24px rgb(0 0 0 / 0.45);
+  /* Same hues, lifted for the dark surface. Each passes 7:1 or better on --surface. */
+  --chart-escalate: #e0918b;
+  --chart-reminder_2: #e3a271;
+  --chart-reminder_1: #d6bc6c;
+  --chart-wait: #9fb3aa;
+  --chart-age-1: #86b2c2;
+  --chart-age-2: #d6bc6c;
+  --chart-age-3: #e3a271;
+  --chart-age-4: #e0918b;
+  --chart-cat-1: #86bdb9;
+  --chart-cat-2: #c0a2cc;
+  --chart-cat-3: #adc286;
+  --chart-cat-4: #9fb1dc;
+  --chart-cat-5: #e09bae;
+  --chart-cat-6: #d4b388;
+  --chart-cat-7: #a9b8c6;
+  --chart-cat-8: #dba287;
 }
 
 /* ---------- Shared semantic colors (status + stage), per mode ---------- */
@@ -277,7 +198,7 @@ html[data-theme="dark"] { color-scheme: dark; }
 body { margin: 0; }
 button, a, select, input, textarea, summary { touch-action: manipulation; }
 
-/* Display numbers and headings follow the skin's display weight and tracking. */
+/* Display numbers and headings use the theme's display weight and tracking. */
 .display {
   font-weight: var(--display-weight);
   letter-spacing: var(--display-tracking);
@@ -288,10 +209,13 @@ h1, h2, h3 { text-wrap: balance; }
 /* Native selects need explicit colors for Windows dark mode. */
 select { background-color: var(--surface); color: var(--ink); }
 
+/* Reduced motion: transitions become instant. Press and lift movement is also
+   gated with Tailwind's motion-safe: variant, so it never runs here. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

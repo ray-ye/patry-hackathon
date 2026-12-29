@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-skin="intercom">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,11 +7,9 @@
     <link rel="icon" href="data:," />
     <title>Chaseboard: Outstanding Items Chaser</title>
     <script>
-      // Apply the saved skin and light/dark mode before first paint (no flash).
+      // Apply the saved light/dark mode before first paint (no flash).
       (function () {
         var d = document.documentElement;
-        var skin = location.pathname.split("/")[1];
-        if (skin === "intercom" || skin === "ibm" || skin === "mastercard") d.dataset.skin = skin;
         var mode = null;
         try { mode = localStorage.getItem("chaseboard_theme"); } catch (e) {}
         if (mode !== "light" && mode !== "dark") mode = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";

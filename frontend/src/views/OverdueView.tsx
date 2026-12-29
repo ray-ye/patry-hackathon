@@ -1,9 +1,9 @@
-import { CaretDown, CheckCircle, MagnifyingGlass, Sparkle, X } from "@phosphor-icons/react";
+import { ArrowsInSimple, ArrowsOutSimple, CaretDown, CheckCircle, MagnifyingGlass, Sparkle, X } from "@phosphor-icons/react";
 import { useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { Item, Stage } from "../api";
 import {
-  Button, EmptyState, FlagBadge, InlineError, PageHeader, PageSkeleton, Panel, Segmented, SelectField, StageBadge, focusRing,
+  Button, buttonClass, EmptyState, FlagBadge, InlineError, PageHeader, PageSkeleton, Panel, Segmented, SelectField, StageBadge, focusRing, interactive,
 } from "../components/ui";
 import { fmtDate, OVERDUE_STAGES, plural, SKIP_LABEL, STAGE_LABEL, STAGE_RANK } from "../lib/format";
 import { useData } from "../state/data";
@@ -30,7 +30,6 @@ const COMPARE: Record<Sort, (a: Item, b: Item) => number> = {
 export function OverdueView() {
   const data = useData();
   const { status, error, items, people, refresh } = data;
-  const { skin } = useParams();
   // Filters live in the URL, so a filtered view can be shared or reloaded.
   const [params, setParams] = useSearchParams();
   const group = (params.get("group") as Group) || "project";
@@ -50,7 +49,9 @@ export function OverdueView() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [closed, setClosed] = useState<Set<string>>(new Set());
+  // Every group starts collapsed. Keys include the grouping, so switching
+  // By Project / By Person also starts collapsed.
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   const overdue = useMemo(() => items.filter((i) => OVERDUE_STAGES.includes(i.stage)), [items]);
   const projects = useMemo(() => [...new Set(overdue.map((i) => i.project))].sort(), [overdue]);
@@ -80,6 +81,9 @@ export function OverdueView() {
 
   const personByName = useMemo(() => new Map(people.map((p) => [p.name, p])), [people]);
   const filtersOn = Boolean(q || project || stage || party);
+  const keyOf = (name: string) => `${group}:${name}`;
+  const anyOpen = groups.some(([name]) => expanded.has(keyOf(name)));
+  const toggleAll = () => setExpanded(anyOpen ? new Set() : new Set(groups.map(([name]) => keyOf(name))));
 
   async function runAutoDraft() {
     setDrafting(true); setDraftError(null);
@@ -102,7 +106,7 @@ export function OverdueView() {
   if (status === "error") return <InlineError message={error ?? "Couldn't load items."} action={<Button size="sm" onClick={() => void refresh()}>Retry</Button>} />;
   if (status === "empty") {
     return <EmptyState title="No register loaded" body="Upload the Excel register on the Overview page to see what's overdue."
-      action={<Link to={`/${skin}`} className={`rounded-btn bg-cta px-3.5 py-2 text-sm font-medium text-cta-ink hover:bg-cta-hover ${focusRing}`}>Go to Overview</Link>} />;
+      action={<Link to="/" className={buttonClass("primary")}>Go to Overview</Link>} />;
   }
 
   const result = data.lastAutoDraft;
@@ -136,7 +140,7 @@ export function OverdueView() {
                   ? <><span className="font-semibold">{plural(result.generated_count, "draft")} created or updated.</span> One per person, nothing sent.</>
                   : <span className="font-semibold">No new drafts needed.</span>}
                 {" "}
-                <Link to={`/${skin}/drafts`} className={`rounded-btn font-medium text-accent underline-offset-2 hover:underline ${focusRing}`}>Review drafts</Link>
+                <Link to="/drafts" className={`cursor-pointer rounded-btn font-medium text-accent underline-offset-2 hover:underline ${focusRing}`}>Review drafts</Link>
               </p>
               {result.skipped_count > 0 && (
                 <ul className="space-y-0.5 text-muted">
@@ -146,7 +150,7 @@ export function OverdueView() {
                 </ul>
               )}
             </div>
-            <button type="button" onClick={data.clearAutoDraft} aria-label="Dismiss draft summary" className={`rounded-btn p-0.5 text-muted hover:text-ink ${focusRing}`}>
+            <button type="button" onClick={data.clearAutoDraft} aria-label="Dismiss draft summary" className={`rounded-btn p-0.5 text-muted hover:bg-surface-2 hover:text-ink ${interactive} ${focusRing}`}>
               <X size={16} aria-hidden="true" />
             </button>
           </div>
@@ -156,6 +160,12 @@ export function OverdueView() {
       <div className="flex flex-wrap items-center gap-2">
         <Segmented label="Group overdue items" value={group} onChange={(v) => setParam("group", v === "project" ? "" : v)}
           options={[{ value: "project", label: "By Project" }, { value: "person", label: "By Person" }]} />
+        {groups.length > 0 && (
+          <Button onClick={toggleAll} aria-label={anyOpen ? "Collapse all groups" : "Expand all groups"}>
+            {anyOpen ? <ArrowsInSimple size={16} aria-hidden="true" /> : <ArrowsOutSimple size={16} aria-hidden="true" />}
+            {anyOpen ? "Collapse all" : "Expand all"}
+          </Button>
+        )}
         <label className="relative flex min-w-[14rem] flex-1 items-center sm:flex-none">
           <span className="sr-only">Search overdue items</span>
           <MagnifyingGlass size={16} className="pointer-events-none absolute left-3 text-muted" aria-hidden="true" />
@@ -179,7 +189,7 @@ export function OverdueView() {
         {notice && (
           <p className="flex items-center gap-2 text-sm text-ok">
             <CheckCircle size={16} weight="fill" aria-hidden="true" />{notice}
-            <Link to={`/${skin}/archive`} className={`rounded-btn font-medium text-accent hover:underline ${focusRing}`}>View archive</Link>
+            <Link to="/archive" className={`rounded-btn font-medium text-accent hover:underline ${focusRing}`}>View archive</Link>
           </p>
         )}
       </div>
@@ -194,24 +204,34 @@ export function OverdueView() {
         <div className="space-y-4">
           <p className="text-xs text-muted">Showing {plural(filtered.length, "item")} in {plural(groups.length, group === "project" ? "project" : "person", group === "project" ? "projects" : "people")}</p>
           {groups.map(([name, rows]) => {
-            const open = !closed.has(name);
+            const open = expanded.has(keyOf(name));
             const person = group === "person" ? personByName.get(name) : undefined;
-            const toggle = () => setClosed((s) => { const n = new Set(s); if (n.has(name)) n.delete(name); else n.add(name); return n; });
-            const bodyId = `group-${name.replace(/\W+/g, "-")}`;
+            const toggle = () => setExpanded((prev) => {
+              const next = new Set(prev);
+              if (next.has(keyOf(name))) next.delete(keyOf(name)); else next.add(keyOf(name));
+              return next;
+            });
+            const bodyId = `group-${group}-${name.replace(/\W+/g, "-")}`;
+            const top = rows.reduce((best, i) => (STAGE_RANK[i.stage] < STAGE_RANK[best] ? i.stage : best), rows[0].stage);
+            const maxLate = Math.max(0, ...rows.map((i) => i.days_overdue ?? 0));
             return (
-              <Panel key={name} className="overflow-hidden">
+              <Panel key={keyOf(name)} className={`overflow-hidden transition-[border-color,box-shadow] duration-150 ${open ? "border-line-strong" : "hover:border-line-strong hover:shadow-lift"}`}>
                 <h2>
                   <button type="button" onClick={toggle} aria-expanded={open} aria-controls={bodyId}
-                    className={`flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-surface-2 ${focusRing}`}>
-                    <CaretDown size={14} weight="bold" aria-hidden="true" className={`shrink-0 text-muted transition-transform ${open ? "" : "-rotate-90"}`} />
-                    <span className="font-semibold text-ink">{name}</span>
-                    {group === "person" && <span className="text-sm text-muted">{rows[0].organisation}</span>}
-                    <span className="tnum text-sm text-muted">{plural(rows.length, "item")}</span>
-                    {group === "person" && (
-                      <span className="ml-auto flex items-center gap-2 text-xs text-muted">
-                        {person ? <>Email stage <StageBadge stage={person.stage} /></> : "Waiting, no email yet"}
-                      </span>
-                    )}
+                    className={`group flex w-full cursor-pointer flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 text-left transition-[background-color] duration-150 hover:bg-surface-2 ${focusRing}`}>
+                    <span className="grid size-6 shrink-0 place-items-center rounded-btn text-muted transition-[background-color,color] duration-150 group-hover:bg-surface group-hover:text-ink">
+                      <CaretDown size={14} weight="bold" aria-hidden="true" className={`transition-[rotate] duration-200 ease-out ${open ? "" : "-rotate-90"}`} />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="font-semibold text-ink">{name}</span>
+                      {group === "person" && rows[0].organisation && <span className="ml-2 text-sm text-muted">{rows[0].organisation}</span>}
+                    </span>
+                    <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                      {group === "person" && !person && <span className="text-xs text-muted">No email yet</span>}
+                      <StageBadge stage={person?.stage ?? top} />
+                      <span className="tnum w-16 text-right text-muted">{plural(rows.length, "item")}</span>
+                      <span className="tnum w-24 text-right text-muted">most late <span className="font-medium text-danger">{maxLate}d</span></span>
+                    </span>
                   </button>
                 </h2>
                 {open && (

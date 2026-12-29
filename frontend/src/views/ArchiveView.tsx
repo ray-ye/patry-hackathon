@@ -1,14 +1,13 @@
 import { Archive, MagnifyingGlass } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api, type Item } from "../api";
-import { Button, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, focusRing } from "../components/ui";
+import { Button, buttonClass, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, focusRing } from "../components/ui";
 import { ARCHIVE_LABEL, fmtDate, plural } from "../lib/format";
 import { useData } from "../state/data";
 
 export function ArchiveView() {
   const { status, version } = useData();
-  const { skin } = useParams();
   const [rows, setRows] = useState<Item[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -35,7 +34,7 @@ export function ArchiveView() {
   if (status === "loading") return <PageSkeleton />;
   if (status === "empty") {
     return <EmptyState title="No register loaded" body="Upload the Excel register on the Overview page first."
-      action={<Link to={`/${skin}`} className={`rounded-btn bg-cta px-3.5 py-2 text-sm font-medium text-cta-ink hover:bg-cta-hover ${focusRing}`}>Go to Overview</Link>} />;
+      action={<Link to="/" className={buttonClass("primary")}>Go to Overview</Link>} />;
   }
 
   return (

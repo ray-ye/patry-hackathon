@@ -1,8 +1,8 @@
 import { CheckCircle } from "@phosphor-icons/react";
 import { useEffect, useMemo } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import type { FlagType } from "../api";
-import { Button, EmptyState, FlagBadge, InlineError, PageHeader, PageSkeleton, Panel, focusRing } from "../components/ui";
+import { Button, buttonClass, EmptyState, FlagBadge, InlineError, PageHeader, PageSkeleton, Panel, focusRing } from "../components/ui";
 import { FLAG_HELP, FLAG_LABEL, plural } from "../lib/format";
 import { useData } from "../state/data";
 import { useHints } from "../state/hints";
@@ -12,7 +12,6 @@ const ORDER: FlagType[] = ["missing_email", "missing_escalation", "missing_due_d
 export function FlagsView() {
   const { status, error, flags, items, refresh } = useData();
   const { trigger } = useHints();
-  const { skin } = useParams();
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
 
   useEffect(() => { if (status === "ready" && flags.length > 0) trigger("first_flag_seen"); }, [status, flags.length, trigger]);
@@ -21,7 +20,7 @@ export function FlagsView() {
   if (status === "error") return <InlineError message={error ?? "Couldn't load flags."} action={<Button size="sm" onClick={() => void refresh()}>Retry</Button>} />;
   if (status === "empty") {
     return <EmptyState title="No register loaded" body="Upload the Excel register on the Overview page first."
-      action={<Link to={`/${skin}`} className={`rounded-btn bg-cta px-3.5 py-2 text-sm font-medium text-cta-ink hover:bg-cta-hover ${focusRing}`}>Go to Overview</Link>} />;
+      action={<Link to="/" className={buttonClass("primary")}>Go to Overview</Link>} />;
   }
 
   const groups = ORDER.map((type) => ({ type, rows: flags.filter((f) => f.type === type) })).filter((g) => g.rows.length > 0);
