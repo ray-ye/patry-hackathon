@@ -7,12 +7,14 @@ Upload a construction project's Excel register. The tool finds what's overdue, g
 Backend (Python 3.11+):
 ```bash
 cd backend
-python -m venv .venv
-# Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
+python -m venv .venv        # Windows: use  py -3.13 -m venv .venv  (see note below)
+# Windows cmd/PowerShell: .venv\Scripts\activate   Git Bash: source .venv/Scripts/activate   macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env        # optional: add GEMINI_API_KEY and/or GROQ_API_KEY
 uvicorn main:app --reload --port 8000
 ```
+
+> **Windows note:** create the venv with the official Windows Python (`py -3.13 -m venv .venv`), not MSYS2/Git-Bash Python. MSYS2's Python is a MinGW build with no prebuilt `pydantic-core` packages, so `pip install` tries to compile Rust and fails. Check with `python -c "import sys; print(sys.version)"`: it should say `MSC`, not `GCC`.
 
 Frontend (Node 20+), in a second terminal:
 ```bash
