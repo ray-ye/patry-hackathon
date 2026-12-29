@@ -5,14 +5,15 @@ In stub mode (no API key) the template is used directly and labelled source="stu
 """
 from __future__ import annotations
 
-import json
-import re
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+import json
+import re
 from typing import Optional
 
 from . import ai
-from .models import AppState, Draft, Item, Person, Validation
+from .models import AppState, Draft, Person, SkippedPerson, Validation
 from .rules import build_people
 from .validator import find_dates, validate
 
@@ -164,7 +165,7 @@ def revalidate(state: AppState, d: Draft) -> Draft:
 
 
 def generate_for(state: AppState, person: Person) -> Optional[Draft]:
-    if not person.draft_item_ids:
+    if not person.email or not person.draft_item_ids:
         return None
     facts = build_facts(state, person)
     base = Draft(
@@ -191,7 +192,7 @@ def generate_for(state: AppState, person: Person) -> Optional[Draft]:
             base.generation_notes = notes
             return base
         errors = [e for e in base.validation.errors if not e.startswith("No recipient")]
-        if not errors:  # only failing because the email address is missing; AI text is fine
+        if not errors:
             base.generation_notes = notes
             return base
         notes.append(f"AI attempt {attempt} failed checks: " + " ".join(errors))
@@ -202,17 +203,122 @@ def generate_for(state: AppState, person: Person) -> Optional[Draft]:
     return revalidate(state, base)
 
 
-def regenerate(state: AppState, only_people: Optional[set[str]] = None) -> None:
-    """(Re)build unapproved drafts. Approved/skipped drafts are left exactly as they are."""
-    people = build_people(state)
-    locked = {d.person for d in state.drafts if d.status != "draft"}
-    targets = [p for p in people if p.name not in locked and (only_people is None or p.name in only_people)]
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        new = {p.name: d for p, d in zip(targets, pool.map(lambda p: generate_for(state, p), targets))}
+def _matches_person(existing: Draft, person: Person) -> bool:
+    return (
+        set(existing.item_ids) == set(person.draft_item_ids)
+        and existing.stage == person.stage
+        and existing.to == person.email
+        and sorted(existing.cc) == sorted(person.cc)
+    )
 
-    # Drop every unapproved draft in scope (it is replaced, or removed if nothing is left to chase).
-    kept = [d for d in state.drafts
-            if not (d.status == "draft" and (only_people is None or d.person in only_people))]
-    kept += [d for d in new.values() if d is not None]
-    order = {p.name: n for n, p in enumerate(people)}
-    state.drafts = sorted(kept, key=lambda d: order.get(d.person, 999))
+
+def _sort_drafts(drafts_by_person: dict[str, Draft], people: list[Person]) -> list[Draft]:
+    order = {p.name: idx for idx, p in enumerate(people)}
+    return sorted(drafts_by_person.values(), key=lambda d: (order.get(d.person, 999), d.person))
+
+
+def auto_draft_all(state: AppState) -> tuple[int, list[SkippedPerson]]:
+    """Idempotent draft generation: at most one draft per actionable person with email."""
+    people = build_people(state)
+    actionable_names = {p.name for p in people}
+    existing_by_person = {d.person: d for d in state.drafts}
+
+    kept: dict[str, Draft] = {}
+    to_generate: list[Person] = []
+    skipped: list[SkippedPerson] = []
+
+    # Preserve already approved/skipped drafts even if all of a person's items were later archived.
+    for name, existing in existing_by_person.items():
+        if name not in actionable_names and existing.status != "draft":
+            kept[name] = existing
+
+    for person in people:
+        if not person.email:
+            skipped.append(SkippedPerson(
+                person=person.name,
+                reason="missing_email",
+                message="No email address; cannot draft reminder.",
+            ))
+            continue
+
+        existing = existing_by_person.get(person.name)
+        if existing is not None:
+            if existing.status == "approved":
+                kept[person.name] = existing
+                skipped.append(SkippedPerson(
+                    person=person.name,
+                    reason="already_approved",
+                    message="Draft is already approved.",
+                ))
+                continue
+            if existing.status == "skipped":
+                kept[person.name] = existing
+                skipped.append(SkippedPerson(
+                    person=person.name,
+                    reason="already_skipped",
+                    message="Draft is already skipped.",
+                ))
+                continue
+            if _matches_person(existing, person):
+                kept[person.name] = existing
+                skipped.append(SkippedPerson(
+                    person=person.name,
+                    reason="already_drafted",
+                    message="Draft already exists for current overdue items.",
+                ))
+                continue
+
+        to_generate.append(person)
+
+    # Record non-actionable owners skipped due to wait_stage or no_due_date.
+    non_actionable_items: dict[str, list] = defaultdict(list)
+    for item in state.items:
+        if not item.archived and item.owed_by not in actionable_names:
+            non_actionable_items[item.owed_by].append(item)
+
+    for name in sorted(non_actionable_items):
+        stages = {item.stage for item in non_actionable_items[name]}
+        if "wait" in stages:
+            skipped.append(SkippedPerson(
+                person=name,
+                reason="wait_stage",
+                message="All overdue items are within the reminder wait window.",
+            ))
+        elif "no_due_date" in stages:
+            skipped.append(SkippedPerson(
+                person=name,
+                reason="no_due_date",
+                message="Open items have no due date; cannot draft reminder.",
+            ))
+
+    generated_count = 0
+    if to_generate:
+        if len(to_generate) == 1:
+            results = [generate_for(state, to_generate[0])]
+        else:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(lambda p: generate_for(state, p), to_generate))
+        for person, draft in zip(to_generate, results):
+            if draft is not None:
+                kept[person.name] = draft
+                generated_count += 1
+
+    state.drafts = _sort_drafts(kept, people)
+    skipped.sort(key=lambda s: s.person)
+    return generated_count, skipped
+
+
+def sync_person_draft(state: AppState, person_name: str) -> None:
+    """Sync a single person's unapproved draft after an item changes. Approved/skipped stay untouched."""
+    existing = next((d for d in state.drafts if d.person == person_name), None)
+    if existing is None or existing.status != "draft":
+        return
+
+    people = build_people(state)
+    person = next((p for p in people if p.name == person_name), None)
+    drafts_by_person = {d.person: d for d in state.drafts if d.person != person_name}
+    if person is not None and person.email and person.draft_item_ids:
+        updated = generate_for(state, person)
+        if updated is not None:
+            drafts_by_person[person_name] = updated
+    state.drafts = _sort_drafts(drafts_by_person, people)

@@ -6,6 +6,8 @@ import sqlite3
 import threading
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from .models import AppState
 
 DB_PATH = Path(os.getenv("DB_PATH", Path(__file__).resolve().parent.parent / "chaser.sqlite3"))
@@ -35,7 +37,10 @@ def load() -> None:
     with _conn() as c:
         row = c.execute("SELECT json FROM snapshot WHERE id = 1").fetchone()
     if row:
-        _state = AppState.model_validate_json(row[0])
+        try:
+            _state = AppState.model_validate_json(row[0])
+        except ValidationError:
+            _state = AppState()
 
 
 def replace(state: AppState) -> None:

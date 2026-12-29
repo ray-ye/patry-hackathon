@@ -126,6 +126,7 @@ def test_ai_failure_falls_back_or_returns_contract_error_and_never_crashes_board
     monkeypatch.setenv("USE_STUB_AI", "0")
     monkeypatch.setenv("DISABLE_REAL_AI", "0")
     monkeypatch.setenv("AI_API_KEY", "sk-invalid-key-for-failure-test")
+    monkeypatch.setenv("GEMINI_API_KEY", "sk-invalid-key-for-failure-test")
 
     orig_sync_send = httpx.Client.send
     orig_async_send = httpx.AsyncClient.send

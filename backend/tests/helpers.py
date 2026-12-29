@@ -37,10 +37,20 @@ FLAG_TYPE_ENUM = {
     "inconsistent_dates",
     "unknown_item",
 }
+ARCHIVE_REASON_ENUM = {"received", "cancelled", "manual"}
+DRAFT_SKIP_REASON_ENUM = {
+    "missing_email",
+    "wait_stage",
+    "no_due_date",
+    "already_drafted",
+    "already_approved",
+    "already_skipped",
+}
 REPLY_ACTION_ENUM = {"promise", "received", "disputed", "needs_info", "unclear"}
 REPLY_CONFIDENCE_ENUM = {"high", "medium", "low"}
 
 EXPECTED_SAMPLE_TODAY = "2026-12-29"
+EXPECTED_SAMPLE_ARCHIVED_AT = "2026-12-29T00:00:00Z"
 EXPECTED_SAMPLE_SUMMARY = {
     "total": 42,
     "reminder_1": 9,
@@ -51,6 +61,7 @@ EXPECTED_SAMPLE_SUMMARY = {
     "received": 7,
     "cancelled": 1,
     "not_overdue": 9,
+    "archived": 8,
 }
 
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -291,10 +302,12 @@ def assert_summary_shape(summary: dict[str, Any]) -> None:
     )
     for key in expected_keys:
         assert isinstance(summary[key], int), f"Summary['{key}'] must be int, got {summary[key]!r}"
-    stage_sum = sum(summary[k] for k in expected_keys if k != "total")
+    stage_keys = STAGE_ENUM
+    stage_sum = sum(summary[k] for k in stage_keys)
     assert stage_sum == summary["total"], (
         f"Summary stage counts ({stage_sum}) do not sum to total ({summary['total']}): {summary}"
     )
+    assert 0 <= summary["archived"] <= summary["total"]
 
 
 def assert_flag_shape(flag: Any) -> None:
@@ -405,7 +418,7 @@ def find_validator_callable() -> Callable[..., Any] | None:
         "app.draft_validator",
         "main",
     ]
-    fn_names = ("validate_draft", "validate_email_draft", "check_draft")
+    fn_names = ("validate_draft", "validate_email_draft", "check_draft", "validate")
     for mod_name in module_candidates:
         try:
             mod = importlib.import_module(mod_name)
@@ -428,6 +441,16 @@ def invoke_validator_best_effort(
     """Call a discovered validator function using signature inspection without altering assertions."""
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())
+    allowed_dates = [dt.date.fromisoformat(EXPECTED_SAMPLE_TODAY)]
+    notes_parts: list[str] = []
+    for item in items:
+        for key in ("date_requested", "due_date", "last_reminder"):
+            raw = item.get(key)
+            if isinstance(raw, str) and ISO_DATE_RE.match(raw):
+                allowed_dates.append(dt.date.fromisoformat(raw))
+        if item.get("notes"):
+            notes_parts.append(str(item["notes"]))
+
     kwargs: dict[str, Any] = {}
     for p in params:
         name = p.name.lower()
@@ -435,17 +458,31 @@ def invoke_validator_best_effort(
             kwargs[p.name] = draft
         elif name in {"items", "source_items", "actionable_items"}:
             kwargs[p.name] = items
-        elif name in {"person", "recipient", "group", "person_group"}:
+        elif name == "person":
+            kwargs[p.name] = draft["person"] if "body" in sig.parameters else person
+        elif name in {"recipient", "group", "person_group"}:
             kwargs[p.name] = person
-        elif name in {"expected_cc", "escalation_cc", "cc"}:
+        elif name in {"expected_cc", "escalation_cc", "expected_cc_emails"}:
             kwargs[p.name] = expected_cc
-        elif name in {"expected_cc_emails"}:
-            kwargs[p.name] = expected_cc
-        elif name in {"subject"}:
+        elif name == "cc":
+            kwargs[p.name] = draft["cc"]
+        elif name == "to":
+            kwargs[p.name] = draft["to"]
+        elif name == "stage":
+            kwargs[p.name] = draft["stage"]
+        elif name == "subject":
             kwargs[p.name] = draft["subject"]
-        elif name in {"body"}:
+        elif name == "body":
             kwargs[p.name] = draft["body"]
+        elif name == "other_item_ids":
+            kwargs[p.name] = []
+        elif name == "allowed_dates":
+            kwargs[p.name] = allowed_dates
+        elif name == "notes_text":
+            kwargs[p.name] = " ".join(notes_parts)
     result = fn(**kwargs)
+    if isinstance(result, list):
+        return {"ok": len(result) == 0, "errors": result}
     if hasattr(result, "model_dump"):
         result = result.model_dump()
     elif hasattr(result, "dict"):

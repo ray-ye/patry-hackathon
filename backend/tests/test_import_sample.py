@@ -95,7 +95,13 @@ def test_import_sample_required_flags(imported_sample) -> None:
 
 def test_import_sample_parses_all_42_items_and_settings_effects(imported_sample) -> None:
     client, _ = imported_sample
-    items_resp = client.get("/api/items")
+    active_resp = client.get("/api/items")
+    assert active_resp.status_code == 200, active_resp.text
+    active_items = active_resp.json()["items"]
+    assert len(active_items) == 34
+    assert all(i["archived"] is False for i in active_items)
+
+    items_resp = client.get("/api/items", params={"include_archived": "true"})
     assert items_resp.status_code == 200, items_resp.text
     items = items_resp.json()["items"]
     assert len(items) == 42
@@ -116,6 +122,7 @@ def test_import_sample_parses_all_42_items_and_settings_effects(imported_sample)
         "requested_by",
         "date_requested",
         "due_date",
+        "date_received",
         "status",
         "reminders_sent",
         "last_reminder",
@@ -124,6 +131,9 @@ def test_import_sample_parses_all_42_items_and_settings_effects(imported_sample)
         "notes",
         "stage",
         "days_overdue",
+        "archived",
+        "archived_at",
+        "archive_reason",
         "flags",
     }
     for item in items:
@@ -181,7 +191,7 @@ def test_sample_tricky_item_stages(
     expected_flag: str | None,
 ) -> None:
     client, import_payload = imported_sample
-    items_resp = client.get("/api/items")
+    items_resp = client.get("/api/items", params={"include_archived": "true"})
     assert items_resp.status_code == 200
     items_by_id = {i["id"]: i for i in items_resp.json()["items"]}
 

@@ -19,6 +19,7 @@ from app import ai, drafts, rules, store  # noqa: E402
 from app.excel_import import ImportError_, parse_workbook  # noqa: E402
 from app.models import AppState, Draft  # noqa: E402
 
+
 @asynccontextmanager
 async def lifespan(_app):
     store.load()  # restore last session from SQLite
@@ -26,8 +27,12 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Outstanding Items Chaser", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-                   allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.exception_handler(HTTPException)
@@ -70,8 +75,12 @@ async def import_excel(file: UploadFile = File(...)):
         state = AppState(settings=settings, items=items, contacts=contacts)
         rules.recompute(state)
         store.replace(state)
-        return {"today": settings.today.isoformat(), "summary": rules.summarize(state),
-                "flags": rules.all_flags(state), "settings": _settings_out(state)}
+        return {
+            "today": settings.today.isoformat(),
+            "summary": rules.summarize(state),
+            "flags": rules.all_flags(state),
+            "settings": _settings_out(state),
+        }
 
 
 @app.get("/api/summary")
@@ -81,8 +90,11 @@ def summary():
 
 
 @app.get("/api/items")
-def items():
-    return {"items": _state().items}
+def items(include_archived: bool = False):
+    all_items = _state().items
+    if include_archived:
+        return {"items": all_items}
+    return {"items": [i for i in all_items if not i.archived]}
 
 
 @app.get("/api/people")
@@ -113,15 +125,21 @@ def list_drafts():
 def generate_drafts():
     with store.lock:
         s = _state()
-        drafts.regenerate(s)
+        generated_count, skipped_people = drafts.auto_draft_all(s)
         store.save()
-        return {"drafts": s.drafts, "ai_mode": ai.mode()}
+        return {
+            "generated_count": generated_count,
+            "skipped_count": len(skipped_people),
+            "skipped_people": skipped_people,
+            "drafts": s.drafts,
+            "ai_mode": ai.mode(),
+        }
 
 
 class DraftEdit(BaseModel):
     subject: Optional[str] = None
     body: Optional[str] = None
-    to: Optional[str] = None  # additive: lets the PM add a missing address
+    to: Optional[str] = None  # additive: optional recipient address edit
 
 
 @app.patch("/api/drafts/{draft_id}")
@@ -138,7 +156,7 @@ def edit_draft(draft_id: str, edit: DraftEdit):
         if edit.to is not None and edit.to.strip():
             d.to = edit.to.strip()
             s.email_overrides[d.person] = d.to
-            rules.recompute(s)  # clears the missing_email flag
+            rules.recompute(s)
         d.edited = True
         drafts.revalidate(s, d)
         store.save()
@@ -176,28 +194,42 @@ def mark_received(item_id: str):
         s = _state()
         item = next((i for i in s.items if i.id == item_id), None)
         if item is None:
-            raise HTTPException(404, f"No item with id {item_id}.")
-        if item.stage in ("received", "cancelled"):
-            raise HTTPException(409, f"{item_id} is already {item.status}.")
-        item.status, item.date_received = "Received", s.settings.today
+            raise HTTPException(404, f"Item {item_id} not found.")
+        if item.archived or item.stage in ("received", "cancelled"):
+            raise HTTPException(409, f"Item {item_id} is already archived.")
+        item.status = "Received"
+        item.date_received = s.settings.today
+        item.archived = True
+        item.archived_at = rules.archived_timestamp(s.settings)
+        item.archive_reason = "received"
         rules.recompute(s)
-        drafts.regenerate(s, only_people={item.owed_by})
+        drafts.sync_person_draft(s, item.owed_by)
         store.save()
-        return {"item": {"id": item.id, "status": item.status, "stage": item.stage},
-                "summary": rules.summarize(s)}
+        return {
+            "item": {
+                "id": item.id,
+                "status": item.status,
+                "stage": item.stage,
+                "date_received": item.date_received.isoformat(),
+                "archived": item.archived,
+                "archived_at": item.archived_at,
+                "archive_reason": item.archive_reason,
+            },
+            "summary": rules.summarize(s),
+        }
 
 
 @app.post("/api/items/{item_id}/confirm-dates")
 def confirm_dates(item_id: str):
-    """Additive: PM confirms an item with inconsistent dates may be included in the draft."""
+    """Additive endpoint retained for backwards compatibility."""
     with store.lock:
         s = _state()
         item = next((i for i in s.items if i.id == item_id), None)
         if item is None:
-            raise HTTPException(404, f"No item with id {item_id}.")
+            raise HTTPException(404, f"Item {item_id} not found.")
         if item_id not in s.dates_confirmed:
             s.dates_confirmed.append(item_id)
         rules.recompute(s)
-        drafts.regenerate(s, only_people={item.owed_by})
+        drafts.sync_person_draft(s, item.owed_by)
         store.save()
         return {"item": item, "drafts": s.drafts}
