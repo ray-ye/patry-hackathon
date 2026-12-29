@@ -36,7 +36,7 @@ export interface Draft {
   id: string; person: string; to: string | null; cc: string[]; from_name: string | null; stage: Stage;
   subject: string; body: string; item_ids: string[]; status: "draft" | "approved" | "skipped";
   validation: { ok: boolean; errors: string[] }; source: "ai" | "stub" | "template";
-  generation_notes: string[]; edited: boolean; // additive
+  generation_notes: string[]; edited: boolean; provider: string | null; // additive
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -58,7 +58,7 @@ const json = (method: string, body?: unknown): RequestInit => ({
 });
 
 export const api = {
-  health: () => call<{ ok: boolean; ai_mode: "live" | "stub" }>("/api/health"),
+  health: () => call<{ ok: boolean; ai_mode: "live" | "stub"; providers: string[] }>("/api/health"),
   importFile: (file: File) => {
     const form = new FormData();
     form.append("file", file);

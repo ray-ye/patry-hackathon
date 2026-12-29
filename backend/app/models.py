@@ -115,6 +115,7 @@ class Draft(BaseModel):
     source: DraftSource
     generation_notes: list[str] = Field(default_factory=list)  # additive: why AI output was rejected
     edited: bool = False  # additive
+    provider: Optional[str] = None  # additive: gemini | groq | anthropic | openai when source == 'ai'
 
 
 class AppState(BaseModel):

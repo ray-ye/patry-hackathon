@@ -10,7 +10,7 @@ cd backend
 python -m venv .venv        # Windows: use  py -3.13 -m venv .venv  (see note below)
 # Windows cmd/PowerShell: .venv\Scripts\activate   Git Bash: source .venv/Scripts/activate   macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env        # optional: add GEMINI_API_KEY and/or GROQ_API_KEY
+cp .env.example .env        # optional: add any of GEMINI / GROQ / ANTHROPIC / OPENAI _API_KEY
 uvicorn main:app --reload --port 8000
 ```
 
@@ -30,7 +30,7 @@ Tests: `cd backend && python -m pytest -q`
 ## How it works
 - `backend/app/excel_import.py` reads the Register, Contacts and Settings sheets.
 - `backend/app/rules.py` decides stage, overdue days, grouping, CC and flags. This is plain code with no AI. Today, the reminder interval and the escalation threshold all come from the Settings sheet.
-- `backend/app/drafts.py` turns each person's items into a facts JSON. The AI (Gemini, then Groq) writes only the email body from those facts.
+- `backend/app/drafts.py` turns each person's items into a facts JSON. The AI writes only the email body from those facts. Providers are tried in `AI_PROVIDERS` order (default Gemini → Groq → Claude Haiku → OpenAI); only those with a key are used, so `AI_PROVIDERS=anthropic` means Claude Haiku only.
 - `backend/app/validator.py` checks every draft for the right person, items, projects, due dates, blocking and CC, and for invented dates, deadlines or legal language. If the AI fails the check it retries once, then falls back to a labelled template. The check runs again after every PM edit.
 
 ## What's real / what's mocked
