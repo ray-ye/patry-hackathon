@@ -28,12 +28,13 @@ Internal staff: same rules, shorter/less formal wording.
 Every email is draft only. Nothing sends by itself.
 Emails must not invent facts or deadlines.
 Auto draft all generates at most one draft per actionable person with email (not one per item); repeating it never creates duplicate drafts.
-Mark received archives the item (`status = "Received"`, `stage = "received"`, `archived = true`, `archive_reason = "received"`). Archived items are hidden from the overdue board, actionable people, draft generation, and default `GET /api/items` (`include_archived=false`).
+Mark received archives the item (`status = "Received"`, `stage = "received"`, `archived = true`, `archive_reason = "received"`). Imported `Received` and `Cancelled` rows also start archived (`archive_reason = "received"` or `"cancelled"`), with `archived_at` anchored to Settings `today` (`<today>T00:00:00Z`). Archived items are hidden from the overdue board, actionable people, draft generation, and default `GET /api/items` (`include_archived=false`).
+Items with `inconsistent_dates` remain actionable and included in drafts alongside their flag.
 Undo/restore of archived items is a non-goal for the hackathon (re-importing the Excel workbook resets state).
 
 Expected sample counts:
 total 42, reminder_1 9, reminder_2 7, escalate 4, wait 4,
-no_due_date 1, received 7, cancelled 1, not_overdue 9.
+no_due_date 1, received 7, cancelled 1, not_overdue 9, archived 8.
 
 ## POST /api/import
 
@@ -51,7 +52,8 @@ Response:
     "no_due_date": 1,
     "received": 7,
     "cancelled": 1,
-    "not_overdue": 9
+    "not_overdue": 9,
+    "archived": 8
   },
   "flags": []
 }
@@ -70,7 +72,8 @@ Response:
     "no_due_date": 1,
     "received": 7,
     "cancelled": 1,
-    "not_overdue": 9
+    "not_overdue": 9,
+    "archived": 8
   }
 }
 
@@ -115,7 +118,7 @@ Response:
 
 Nullable fields: email, due_date, date_received, last_reminder, blocking, notes, archived_at, archive_reason.
 days_overdue is null when not overdue, no due date, or archived.
-On initial Excel import, items default to `archived: false`, `archived_at: null`, `archive_reason: null` (backwards-compatible with full-register reads).
+On initial Excel import, `Open` rows start `archived: false`, `archived_at: null`, `archive_reason: null`; imported `Received` and `Cancelled` rows start `archived: true`, `archive_reason: "received"` or `"cancelled"`, `date_received` from Excel if present, and `archived_at` anchored to Settings `today` (`"<today>T00:00:00Z"`). On the sample register, default `GET /api/items` returns 34 active items and `GET /api/items?include_archived=true` returns all 42 items (8 archived).
 
 ### Archive view data needs
 
@@ -171,7 +174,7 @@ Duplicate / idempotency behavior:
 Response:
 {
   "generated_count": 13,
-  "skipped_count": 5,
+  "skipped_count": 4,
   "skipped_people": [
     {
       "person": "Felix Arsenault",
@@ -253,7 +256,7 @@ Response:
     "stage": "received",
     "date_received": "2026-12-29",
     "archived": true,
-    "archived_at": "2026-12-29T15:30:00Z",
+    "archived_at": "2026-12-29T00:00:00Z",
     "archive_reason": "received"
   },
   "summary": {
@@ -266,12 +269,12 @@ Response:
     "received": 8,
     "cancelled": 1,
     "not_overdue": 9,
-    "archived": 1
+    "archived": 9
   }
 }
 
 Side effects:
-- Sets `status = "Received"`, `stage = "received"`, `days_overdue = null`, `date_received = <Settings today>`, `archived = true`, `archived_at = <ISO-8601 UTC timestamp>`, `archive_reason = "received"`.
+- Sets `status = "Received"`, `stage = "received"`, `days_overdue = null`, `date_received = <Settings today>`, `archived = true`, `archived_at = "<Settings today>T00:00:00Z"` (anchored to Settings `today`, not real server clock), `archive_reason = "received"`.
 - Item immediately disappears from the overdue board, `GET /api/items` (default `include_archived=false`), `GET /api/people`, and future `POST /api/drafts` runs.
 - Item appears in `GET /api/items?include_archived=true` for the Archive view.
 - Summary counts: `total` remains the full register total (all 8 stage buckets sum to `total`), the item's prior stage bucket decrements by 1 (`OI-002`: `reminder_2` 7 -> 6), `received` increments by 1 (7 -> 8), and additive `archived` increments by 1.
@@ -400,18 +403,21 @@ Required sample flags:
 - Felix Arsenault OI-019 missing_email
 - Felix Arsenault OI-020 missing_due_date
 - Omar Haddad missing_escalation
+- Wesley Tan missing_escalation
 - Bianca Rossi OI-032 inconsistent_dates, due date before requested date
 
 ## Tricky cases
 
 - Avery Stone mixed stages -> one escalate draft, CC Renee Okafor.
 - Omar Haddad escalate + reminder_1 -> one escalate draft, CC empty, missing_escalation flag.
+- Wesley Tan escalate -> one escalate draft, CC empty, missing_escalation flag.
+- Bianca Rossi OI-032 inconsistent_dates -> flagged and remains actionable/included in Bianca's draft alongside OI-031.
 - Felix Arsenault missing email -> person appears with flag, no draft; listed in `skipped_people` with reason `missing_email` on `POST /api/drafts`.
 - Tara Nguyen internal reminder_1 -> friendly/shorter draft.
 - Wait items never appear in drafts; wait-only people (Priya Nair, Ingrid Solberg, Owen Fitzgerald) appear in `skipped_people` with reason `wait_stage`.
 - Received/cancelled/not_overdue items never appear in drafts.
 - Auto draft all pressed twice -> second `POST /api/drafts` returns `200` with `generated_count: 0`, zero duplicate drafts, and existing recipients listed in `skipped_people` (`already_drafted`, `already_approved`, or `already_skipped`).
-- Mark received on Avery Stone `OI-002` -> archives `OI-002` (`archived: true`, `archive_reason: "received"`), hides it from default `GET /api/items` and `GET /api/people`, updates summary (`reminder_2: 6`, `received: 8`, `escalate: 4`, `archived: 1`), regenerates Avery's unapproved draft without `OI-002`, and exposes `OI-002` via `GET /api/items?include_archived=true`.
+- Mark received on Avery Stone `OI-002` -> archives `OI-002` (`archived: true`, `archived_at: "2026-12-29T00:00:00Z"`, `archive_reason: "received"`), hides it from default `GET /api/items` (33 active) and `GET /api/people`, updates summary (`reminder_2: 6`, `received: 8`, `escalate: 4`, `archived: 9`), regenerates Avery's unapproved draft without `OI-002`, and exposes `OI-002` via `GET /api/items?include_archived=true`.
 - Mark received on Tara Nguyen `OI-035` (her only actionable item) -> archives `OI-035`, removes Tara from `GET /api/people`, and removes her unapproved draft.
 - Mark received called twice on `OI-002` -> returns `409` `{ "error": "..." }` without double-counting `received` or `archived`.
 
