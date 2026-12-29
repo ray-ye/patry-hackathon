@@ -1,0 +1,308 @@
+import { CheckCircle, EnvelopeSimple, PencilSimple, Prohibit, Sparkle, WarningCircle } from "@phosphor-icons/react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import type { Draft, Item, Person } from "../api";
+import {
+  Button, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, Segmented, SelectField, SourceBadge, StageBadge,
+  StatusPill, ValidationPill, focusRing,
+} from "../components/ui";
+import { plural, STAGE_LABEL, STAGE_RANK } from "../lib/format";
+import { useData } from "../state/data";
+
+type Tab = "review" | "compare";
+
+/** Friendly default prefers an internal person (shorter, informal); firm prefers an escalation with a CC. */
+function defaultPair(all: Draft[], people: Person[]): [string, string] {
+  // Status-independent order, so the pick is the same before and after approvals.
+  const drafts = [...all].sort((a, b) => STAGE_RANK[a.stage] - STAGE_RANK[b.stage] || a.person.localeCompare(b.person));
+  const internal = new Set(people.filter((p) => p.party_type?.toLowerCase() === "internal").map((p) => p.name));
+  const friendly = drafts.find((d) => d.stage === "reminder_1" && internal.has(d.person)) ?? drafts.find((d) => d.stage === "reminder_1") ?? drafts[0];
+  const firm = drafts.find((d) => d.stage === "escalate" && d.cc.length > 0) ?? drafts.find((d) => d.stage === "escalate")
+    ?? drafts.find((d) => d.stage === "reminder_2") ?? drafts[drafts.length - 1];
+  return [friendly?.id ?? "", firm?.id ?? ""];
+}
+
+export function DraftsView() {
+  const data = useData();
+  const { status, error, drafts, people, items, refresh } = data;
+  const { skin } = useParams();
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get("tab") as Tab) || "review";
+  const [drafting, setDrafting] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const dirty = useRef(false);
+
+  // Warn before leaving the page with unsaved edits.
+  useEffect(() => {
+    const onUnload = (e: BeforeUnloadEvent) => { if (dirty.current) e.preventDefault(); };
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, []);
+
+  const sorted = useMemo(
+    () => [...drafts].sort((a, b) =>
+      Number(a.status !== "draft") - Number(b.status !== "draft") || STAGE_RANK[a.stage] - STAGE_RANK[b.stage] || a.person.localeCompare(b.person)),
+    [drafts],
+  );
+  const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+  const personByName = useMemo(() => new Map(people.map((p) => [p.name, p])), [people]);
+
+  const setParam = (updates: Record<string, string | null>) => {
+    if (dirty.current && !window.confirm("Discard your unsaved edits to this draft?")) return;
+    dirty.current = false;
+    const next = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(updates)) { if (v) next.set(k, v); else next.delete(k); }
+    setParams(next, { replace: true });
+  };
+
+  async function runAutoDraft() {
+    setDrafting(true); setDraftError(null);
+    try { await data.autoDraftAll(); } catch (e) { setDraftError((e as Error).message); } finally { setDrafting(false); }
+  }
+
+  if (status === "loading") return <PageSkeleton />;
+  if (status === "error") return <InlineError message={error ?? "Couldn't load drafts."} action={<Button size="sm" onClick={() => void refresh()}>Retry</Button>} />;
+  if (status === "empty") {
+    return <EmptyState title="No register loaded" body="Upload the Excel register on the Overview page first."
+      action={<Link to={`/${skin}`} className={`rounded-btn bg-cta px-3.5 py-2 text-sm font-medium text-cta-ink hover:bg-cta-hover ${focusRing}`}>Go to Overview</Link>} />;
+  }
+
+  const counts = {
+    draft: drafts.filter((d) => d.status === "draft").length,
+    approved: drafts.filter((d) => d.status === "approved").length,
+    skipped: drafts.filter((d) => d.status === "skipped").length,
+  };
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Email Drafts"
+        description={drafts.length
+          ? `${plural(drafts.length, "draft")}: ${counts.draft} to review, ${counts.approved} approved, ${counts.skipped} skipped. Approving saves only; nothing is sent.`
+          : "One draft per person who needs chasing. You approve every email."}
+        actions={drafts.length > 0 && (
+          <Segmented label="Drafts view" value={tab} onChange={(v) => setParam({ tab: v === "review" ? null : v })}
+            options={[{ value: "review", label: "Review" }, { value: "compare", label: "Friendly vs Firm" }]} />
+        )}
+      />
+      {draftError && <InlineError message={`Auto draft all failed: ${draftError} Try again.`} onDismiss={() => setDraftError(null)} />}
+
+      {drafts.length === 0 ? (
+        <EmptyState icon={<EnvelopeSimple size={28} />} title="No drafts yet"
+          body="Auto draft all writes one email per person with overdue items to chase. People with no email or only waiting items are skipped."
+          action={<Button variant="primary" onClick={() => void runAutoDraft()} disabled={drafting}>
+            <Sparkle size={16} weight="fill" aria-hidden="true" />{drafting ? "Drafting…" : "Auto draft all"}
+          </Button>} />
+      ) : tab === "compare" ? (
+        <Compare drafts={sorted} people={people} itemById={itemById} params={params} setParam={setParam} dirty={dirty} />
+      ) : (
+        <Review drafts={sorted} itemById={itemById} personByName={personByName} selectedId={params.get("draft")} setParam={setParam} dirty={dirty} />
+      )}
+    </div>
+  );
+}
+
+function Review({ drafts, itemById, personByName, selectedId, setParam, dirty }: {
+  drafts: Draft[]; itemById: Map<string, Item>; personByName: Map<string, Person>; selectedId: string | null;
+  setParam: (u: Record<string, string | null>) => void; dirty: React.MutableRefObject<boolean>;
+}) {
+  const selected = drafts.find((d) => d.id === selectedId) ?? drafts[0];
+  return (
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(18rem,24rem)_1fr]">
+      <Panel className="overflow-hidden lg:sticky lg:top-20">
+        <h2 className="sr-only">Draft list</h2>
+        <ul className="max-h-[calc(100dvh-12rem)] divide-y divide-line overflow-y-auto">
+          {drafts.map((d) => {
+            const active = d.id === selected?.id;
+            return (
+              <li key={d.id}>
+                <button type="button" onClick={() => setParam({ draft: d.id })} aria-current={active ? "true" : undefined}
+                  className={`block w-full px-4 py-3 text-left transition-colors ${focusRing} ${active ? "bg-surface-2 shadow-[inset_3px_0_0_var(--accent)]" : "hover:bg-surface-2/60"}`}>
+                  <span className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate font-medium text-ink">{d.person}</span>
+                    <StatusPill status={d.status} />
+                  </span>
+                  <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <StageBadge stage={d.stage} />
+                    <span className="text-xs text-muted">{plural(d.item_ids.length, "item")}</span>
+                    <ValidationPill ok={d.validation.ok} count={d.validation.errors.length} />
+                    <span className="ml-auto"><SourceBadge draft={d} /></span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </Panel>
+      {selected && (
+        <DraftDetail key={selected.id} draft={selected} itemById={itemById} person={personByName.get(selected.person)}
+          onDirty={(v) => { dirty.current = v; }} />
+      )}
+    </div>
+  );
+}
+
+function Compare({ drafts, people, itemById, params, setParam, dirty }: {
+  drafts: Draft[]; people: Person[]; itemById: Map<string, Item>; params: URLSearchParams;
+  setParam: (u: Record<string, string | null>) => void; dirty: React.MutableRefObject<boolean>;
+}) {
+  const [defLeft, defRight] = defaultPair(drafts, people);
+  // Pin the default pair into the URL once, so approving or skipping one (which re-sorts
+  // the list) never swaps the drafts on screen. It also makes the comparison shareable.
+  useEffect(() => {
+    if (!params.get("left") && !params.get("right") && defLeft && defRight) setParam({ left: defLeft, right: defRight });
+  }, [params, defLeft, defRight, setParam]);
+  const left = drafts.find((d) => d.id === params.get("left")) ?? drafts.find((d) => d.id === defLeft);
+  const right = drafts.find((d) => d.id === params.get("right")) ?? drafts.find((d) => d.id === defRight);
+  const personByName = new Map(people.map((p) => [p.name, p]));
+  const options = drafts.map((d) => ({ value: d.id, label: `${d.person} (${STAGE_LABEL[d.stage]})` }));
+
+  return (
+    <div className="grid gap-4 xl:grid-cols-2">
+      {([["left", left], ["right", right]] as const).map(([side, d]) => (
+        <div key={side} className="min-w-0 space-y-3">
+          <SelectField name={side} label={side === "left" ? "Left" : "Right"} value={d?.id ?? ""} options={options}
+            onChange={(v) => setParam({ [side]: v })} />
+          {d ? <DraftDetail key={d.id} draft={d} itemById={itemById} person={personByName.get(d.person)} onDirty={(v) => { dirty.current = v; }} />
+            : <EmptyState title="Pick a draft to compare" />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DraftDetail({ draft, itemById, person, onDirty }:
+  { draft: Draft; itemById: Map<string, Item>; person?: Person; onDirty: (dirty: boolean) => void }) {
+  const { editDraft, approve, skip } = useData();
+  const [editing, setEditing] = useState(false);
+  const [subject, setSubject] = useState(draft.subject);
+  const [body, setBody] = useState(draft.body);
+  const [busy, setBusy] = useState<"save" | "approve" | "skip" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const subjectId = useId();
+  const bodyId = useId();
+
+  // Server text changed (saved, or regenerated after Mark received): show the new text.
+  useEffect(() => { if (!editing) { setSubject(draft.subject); setBody(draft.body); } }, [draft.subject, draft.body, editing]);
+
+  const dirty = editing && (subject !== draft.subject || body !== draft.body);
+  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+
+  const locked = draft.status !== "draft";
+  const internal = person?.party_type?.toLowerCase() === "internal";
+
+  async function run(kind: "save" | "approve" | "skip", fn: () => Promise<unknown>) {
+    setBusy(kind); setError(null);
+    try { await fn(); if (kind === "save") setEditing(false); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
+  }
+
+  return (
+    <Panel as="article" className={`flex min-w-0 flex-col ${draft.status === "approved" ? "border-ok/50" : ""}`}>
+      <header className="space-y-3 border-b border-line px-5 py-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="display mr-1 text-lg text-ink">{draft.person}</h2>
+          <StageBadge stage={draft.stage} />
+          {internal && <span className="rounded-badge bg-surface-2 px-1.5 py-0.5 text-xs font-medium text-ink-2">Internal</span>}
+          <span className="ml-auto flex items-center gap-2"><SourceBadge draft={draft} /><StatusPill status={draft.status} /></span>
+        </div>
+        <dl className="grid grid-cols-[3.5rem_1fr] gap-x-3 gap-y-1 text-sm">
+          <dt className="text-muted">To</dt><dd className="min-w-0 break-all text-ink">{draft.to ?? "No address"}</dd>
+          <dt className="text-muted">CC</dt>
+          <dd className="min-w-0 break-all text-ink">
+            {draft.cc.length ? draft.cc.join(", ") : <span className="text-muted">{draft.stage === "escalate" ? "None: no escalation contact on file" : "None"}</span>}
+          </dd>
+          <dt className="text-muted">From</dt><dd className="text-ink">{draft.from_name ?? "Unknown"}</dd>
+          <dt className="text-muted">Items</dt>
+          <dd>
+            <ul className="space-y-0.5">
+              {draft.item_ids.map((id) => {
+                const it = itemById.get(id);
+                return (
+                  <li key={id} className="text-ink-2">
+                    <span className="font-mono text-xs text-muted" translate="no">{id}</span> {it ? <>{it.item} <span className="text-muted">({it.project})</span></> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </dd>
+        </dl>
+      </header>
+
+      <div className="flex-1 space-y-3 px-5 py-4">
+        {editing ? (
+          <>
+            <div className="space-y-1.5">
+              <label htmlFor={subjectId} className="text-sm font-medium text-ink">Subject</label>
+              <input id={subjectId} name="subject" value={subject} onChange={(e) => setSubject(e.target.value)} autoComplete="off"
+                className="w-full rounded-input border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent" />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor={bodyId} className="text-sm font-medium text-ink">Body</label>
+              <textarea id={bodyId} name="body" value={body} onChange={(e) => setBody(e.target.value)} autoComplete="off"
+                rows={Math.min(22, Math.max(8, body.split("\n").length + 2))}
+                className="w-full rounded-input border border-line-strong bg-surface px-3 py-2 text-sm leading-relaxed text-ink focus-visible:outline-2 focus-visible:outline-accent" />
+              <p className="text-xs text-muted">Saving re-runs the checks below.</p>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="font-medium text-ink">{draft.subject}</p>
+            <div className="whitespace-pre-wrap break-words rounded-input bg-surface-2 px-4 py-3 text-sm leading-relaxed text-ink-2">{draft.body}</div>
+          </>
+        )}
+
+        {draft.validation.ok ? (
+          <p className="flex items-start gap-2 text-xs text-ok">
+            <CheckCircle size={16} weight="fill" className="shrink-0" aria-hidden="true" />
+            Checks passed: right person, items, projects and due dates{draft.stage === "escalate" ? ", blocking impact and CC" : ""}. No invented dates or legal language.
+          </p>
+        ) : (
+          <div className="rounded-input bg-danger-soft px-3 py-2 text-xs text-danger">
+            <p className="flex items-center gap-1.5 font-semibold"><WarningCircle size={14} weight="fill" aria-hidden="true" />Fix before approving</p>
+            <ul className="mt-1 list-inside list-disc space-y-0.5">{draft.validation.errors.map((e) => <li key={e}>{e}</li>)}</ul>
+          </div>
+        )}
+        {draft.generation_notes && draft.generation_notes.length > 0 && (
+          <details className="text-xs text-muted">
+            <summary className={`cursor-pointer rounded-btn ${focusRing}`}>Why the AI text was replaced ({draft.generation_notes.length})</summary>
+            <ul className="mt-1 list-inside list-disc space-y-0.5">{draft.generation_notes.map((n) => <li key={n}>{n}</li>)}</ul>
+          </details>
+        )}
+        {error && <InlineError message={error} onDismiss={() => setError(null)} />}
+      </div>
+
+      <footer className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
+        {draft.status === "approved" ? (
+          <p className="flex items-center gap-2 text-sm font-medium text-ok" role="status">
+            <CheckCircle size={18} weight="fill" aria-hidden="true" />Approved. Saved only; this email was not sent.
+          </p>
+        ) : draft.status === "skipped" ? (
+          <p className="flex items-center gap-2 text-sm text-muted" role="status">
+            <Prohibit size={18} aria-hidden="true" />Skipped. The items stay overdue until marked received.
+          </p>
+        ) : editing ? (
+          <>
+            <Button variant="primary" onClick={() => void run("save", () => editDraft(draft.id, { subject, body }))} disabled={busy !== null || !dirty}>
+              {busy === "save" ? "Checking…" : "Save Changes"}
+            </Button>
+            <Button variant="ghost" onClick={() => { setEditing(false); setSubject(draft.subject); setBody(draft.body); }} disabled={busy !== null}>Cancel</Button>
+          </>
+        ) : (
+          <>
+            <Button variant="primary" onClick={() => void run("approve", () => approve(draft.id))} disabled={busy !== null || !draft.validation.ok || locked}
+              title={draft.validation.ok ? undefined : "Fix the issues above first"}>
+              <CheckCircle size={16} weight="bold" aria-hidden="true" />{busy === "approve" ? "Approving…" : "Approve"}
+            </Button>
+            <Button onClick={() => setEditing(true)} disabled={busy !== null}>
+              <PencilSimple size={16} aria-hidden="true" />Edit
+            </Button>
+            <Button variant="ghost" onClick={() => void run("skip", () => skip(draft.id))} disabled={busy !== null}>
+              {busy === "skip" ? "Skipping…" : "Skip"}
+            </Button>
+            <span className="ml-auto text-xs text-muted">Approving does not send email.</span>
+          </>
+        )}
+      </footer>
+    </Panel>
+  );
+}

@@ -1,3 +1,301 @@
 @import "tailwindcss";
 
-body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+/*
+  Theming model
+  -------------
+  Every component uses semantic tokens (bg-canvas, text-ink, rounded-card, ...).
+  The values come from CSS custom properties set per skin ([data-skin]) and per
+  mode ([data-theme]) on <html>. Three skins x two modes, one component tree.
+  Tailwind v4 maps the tokens to utilities through @theme inline below; there is
+  no tailwind.config.js.
+*/
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-cta: var(--cta);
+  --color-cta-ink: var(--cta-ink);
+  --color-cta-hover: var(--cta-hover);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-side: var(--side);
+  --color-side-ink: var(--side-ink);
+  --color-side-muted: var(--side-muted);
+  --color-side-active: var(--side-active);
+  --color-side-active-ink: var(--side-active-ink);
+  --color-side-line: var(--side-line);
+  --color-chart: var(--chart);
+
+  --radius-btn: var(--r-btn);
+  --radius-card: var(--r-card);
+  --radius-input: var(--r-input);
+  --radius-badge: var(--r-badge);
+  --radius-panel: var(--r-panel);
+
+  --font-sans: var(--f-body);
+  --font-mono: var(--f-mono);
+
+  --shadow-card: var(--sh-card);
+  --shadow-float: var(--sh-float);
+}
+
+/* ---------- Skin: editorial (route /intercom). Cream canvas, white cards, charcoal CTA, orange accent. ---------- */
+[data-skin="intercom"] {
+  --f-body: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --f-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.02em;
+  --r-btn: 8px;
+  --r-card: 12px;
+  --r-input: 8px;
+  --r-badge: 4px;
+  --r-panel: 0px;
+
+  --canvas: #f5f1ec;
+  --surface: #ffffff;
+  --surface-2: #f8f5f1;
+  --line: #e7e2db;
+  --line-strong: #d3cec6;
+  --ink: #111111;
+  --ink-2: #3a3a38;
+  --muted: #626260;
+  --accent: #c94400;
+  --accent-soft: #ffeadc;
+  --cta: #111111;
+  --cta-ink: #ffffff;
+  --cta-hover: #333331;
+  --side: #f5f1ec;
+  --side-ink: #111111;
+  --side-muted: #626260;
+  --side-active: #ffffff;
+  --side-active-ink: #111111;
+  --side-line: #e7e2db;
+  --chart: #e04e00;
+  --sh-card: none;
+  --sh-float: 0 12px 32px rgb(17 17 17 / 0.12);
+}
+[data-skin="intercom"][data-theme="dark"] {
+  --canvas: #141413;
+  --surface: #1c1c1b;
+  --surface-2: #232322;
+  --line: #2e2e2c;
+  --line-strong: #3d3d3a;
+  --ink: #f5f1ec;
+  --ink-2: #d6d1ca;
+  --muted: #a39e97;
+  --accent: #ff7a3d;
+  --accent-soft: #3a2216;
+  --cta: #f5f1ec;
+  --cta-ink: #111111;
+  --cta-hover: #dcd7d0;
+  --side: #141413;
+  --side-ink: #f5f1ec;
+  --side-muted: #a39e97;
+  --side-active: #232322;
+  --side-active-ink: #f5f1ec;
+  --side-line: #2e2e2c;
+  --chart: #f2692a;
+  --sh-float: 0 12px 32px rgb(0 0 0 / 0.5);
+}
+
+/* ---------- Skin: enterprise (route /ibm). Flat, square, hairlines, single blue accent, dark side nav. ---------- */
+[data-skin="ibm"] {
+  --f-body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --display-weight: 300;
+  --display-tracking: 0;
+  --r-btn: 0px;
+  --r-card: 0px;
+  --r-input: 0px;
+  --r-badge: 999px;
+  --r-panel: 0px;
+
+  --canvas: #f4f4f4;
+  --surface: #ffffff;
+  --surface-2: #f4f4f4;
+  --line: #e0e0e0;
+  --line-strong: #c6c6c6;
+  --ink: #161616;
+  --ink-2: #393939;
+  --muted: #525252;
+  --accent: #0f62fe;
+  --accent-soft: #edf5ff;
+  --cta: #0f62fe;
+  --cta-ink: #ffffff;
+  --cta-hover: #0050e6;
+  --side: #161616;
+  --side-ink: #f4f4f4;
+  --side-muted: #c6c6c6;
+  --side-active: #393939;
+  --side-active-ink: #ffffff;
+  --side-line: #393939;
+  --chart: #0f62fe;
+  --sh-card: none;
+  --sh-float: 0 2px 6px rgb(0 0 0 / 0.3);
+}
+[data-skin="ibm"][data-theme="dark"] {
+  --canvas: #161616;
+  --surface: #262626;
+  --surface-2: #2e2e2e;
+  --line: #393939;
+  --line-strong: #525252;
+  --ink: #f4f4f4;
+  --ink-2: #c6c6c6;
+  --muted: #a8a8a8;
+  --accent: #78a9ff;
+  --accent-soft: #001d6c;
+  --cta: #0f62fe;
+  --cta-ink: #ffffff;
+  --cta-hover: #0353e9;
+  --side: #0b0b0b;
+  --side-ink: #f4f4f4;
+  --side-muted: #a8a8a8;
+  --side-active: #262626;
+  --side-active-ink: #ffffff;
+  --side-line: #262626;
+  --chart: #4589ff;
+}
+
+/* ---------- Skin: rounded (route /mastercard). Warm canvas, pill buttons, large radii, floating panels. ---------- */
+[data-skin="mastercard"] {
+  --f-body: "Sofia Sans", Arial, sans-serif;
+  --f-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.02em;
+  --r-btn: 20px;
+  --r-card: 28px;
+  --r-input: 20px;
+  --r-badge: 999px;
+  --r-panel: 28px;
+
+  --canvas: #f3f0ee;
+  --surface: #fcfbfa;
+  --surface-2: #f4f1ee;
+  --line: #e6e0da;
+  --line-strong: #d1cdc7;
+  --ink: #141413;
+  --ink-2: #262627;
+  --muted: #5f5f5f;
+  --accent: #b03b00;
+  --accent-soft: #fbe5d8;
+  --cta: #141413;
+  --cta-ink: #f3f0ee;
+  --cta-hover: #34332f;
+  --side: #ffffff;
+  --side-ink: #141413;
+  --side-muted: #5f5f5f;
+  --side-active: #141413;
+  --side-active-ink: #f3f0ee;
+  --side-line: #ece7e2;
+  --chart: #cf4500;
+  --sh-card: 0 24px 48px rgb(20 20 19 / 0.06);
+  --sh-float: 0 4px 24px rgb(20 20 19 / 0.08);
+}
+[data-skin="mastercard"][data-theme="dark"] {
+  --canvas: #141413;
+  --surface: #1e1d1b;
+  --surface-2: #262523;
+  --line: #33312e;
+  --line-strong: #45423e;
+  --ink: #f3f0ee;
+  --ink-2: #d9d4ce;
+  --muted: #a39e97;
+  --accent: #f37338;
+  --accent-soft: #3b2217;
+  --cta: #f3f0ee;
+  --cta-ink: #141413;
+  --cta-hover: #dcd7d1;
+  --side: #1e1d1b;
+  --side-ink: #f3f0ee;
+  --side-muted: #a39e97;
+  --side-active: #f3f0ee;
+  --side-active-ink: #141413;
+  --side-line: #33312e;
+  --chart: #f37338;
+  --sh-card: 0 24px 48px rgb(0 0 0 / 0.35);
+  --sh-float: 0 4px 24px rgb(0 0 0 / 0.45);
+}
+
+/* ---------- Shared semantic colors (status + stage), per mode ---------- */
+:root {
+  --danger: #b42318;
+  --danger-soft: #fdeceb;
+  --ok: #1c6b3a;
+  --ok-soft: #e3f4e8;
+  --warn: #8a5a00;
+  --warn-soft: #fdf1d6;
+
+  --st-escalate-bg: #fbe4e1;  --st-escalate-fg: #9f1c12;
+  --st-reminder_2-bg: #fcebd3; --st-reminder_2-fg: #7f4400;
+  --st-reminder_1-bg: #e1ecfa; --st-reminder_1-fg: #1d4f91;
+  --st-wait-bg: #ebe9e6;       --st-wait-fg: #4d4a46;
+  --st-no_due_date-bg: #f6efc6; --st-no_due_date-fg: #5f4e00;
+  --st-received-bg: #ddf1e3;   --st-received-fg: #1c6b3a;
+  --st-cancelled-bg: #ececec;  --st-cancelled-fg: #575757;
+  --st-not_overdue-bg: transparent; --st-not_overdue-fg: #525252;
+}
+[data-theme="dark"] {
+  --danger: #ff8a80;
+  --danger-soft: #3a1714;
+  --ok: #7ad69a;
+  --ok-soft: #14301f;
+  --warn: #f4c766;
+  --warn-soft: #362a10;
+
+  --st-escalate-bg: rgb(239 68 68 / 0.18);   --st-escalate-fg: #fca5a5;
+  --st-reminder_2-bg: rgb(245 158 11 / 0.18); --st-reminder_2-fg: #fcd34d;
+  --st-reminder_1-bg: rgb(96 165 250 / 0.18); --st-reminder_1-fg: #a5c8fd;
+  --st-wait-bg: rgb(255 255 255 / 0.08);      --st-wait-fg: #d4d4d4;
+  --st-no_due_date-bg: rgb(234 179 8 / 0.16); --st-no_due_date-fg: #fde68a;
+  --st-received-bg: rgb(34 197 94 / 0.16);    --st-received-fg: #86efac;
+  --st-cancelled-bg: rgb(255 255 255 / 0.06); --st-cancelled-fg: #b3b3b3;
+  --st-not_overdue-bg: transparent;           --st-not_overdue-fg: #b3b3b3;
+}
+
+html {
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--f-body);
+  color-scheme: light;
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-theme="dark"] { color-scheme: dark; }
+body { margin: 0; }
+button, a, select, input, textarea, summary { touch-action: manipulation; }
+
+/* Display numbers and headings follow the skin's display weight and tracking. */
+.display {
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+}
+.tnum { font-variant-numeric: tabular-nums; }
+h1, h2, h3 { text-wrap: balance; }
+
+/* Native selects need explicit colors for Windows dark mode. */
+select { background-color: var(--surface); color: var(--ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+@keyframes hint-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
