@@ -40,6 +40,13 @@ BatchSkipReason = Literal[
     "unknown_item",
 ]
 BatchDeleteSkipReason = Literal["approved", "unknown_draft"]
+FlagResolveAction = Literal[
+    "set_recipient_email",
+    "set_escalation_contact",
+    "set_due_date",
+    "correct_dates",
+    "confirm_dates",
+]
 
 
 class Settings(BaseModel):
@@ -82,10 +89,35 @@ class ContactUpdate(BaseModel):
 
 
 class Flag(BaseModel):
+    id: str = ""
     item_id: Optional[str] = None
     person: str
     type: FlagType
     message: str
+    resolvable: bool = False
+    allowed_actions: list[FlagResolveAction] = Field(default_factory=list)
+
+
+class FlagResolutionAudit(BaseModel):
+    id: str
+    flag_id: str
+    flag_type: FlagType
+    action: FlagResolveAction
+    item_id: Optional[str] = None
+    person: str
+    old_value: dict[str, object]
+    new_value: dict[str, object]
+    resolved_at: str
+    note: Optional[str] = None
+
+
+class FlagResolveRequest(BaseModel):
+    action: str
+    email: Optional[str] = None
+    name: Optional[str] = None
+    due_date: Optional[str] = None
+    requested_date: Optional[str] = None
+    note: Optional[str] = None
 
 
 class Item(BaseModel):
@@ -235,6 +267,8 @@ class AppState(BaseModel):
     items: list[Item] = Field(default_factory=list)
     contacts: list[Contact] = Field(default_factory=list)
     drafts: list[Draft] = Field(default_factory=list)
-    # Retained for backwards compatibility with optional overrides.
+    # Retained for backwards compatibility with optional overrides and flag resolution history.
     dates_confirmed: list[str] = Field(default_factory=list)
     email_overrides: dict[str, str] = Field(default_factory=dict)
+    known_flag_ids: list[str] = Field(default_factory=list)
+    flag_resolutions: list[FlagResolutionAudit] = Field(default_factory=list)
