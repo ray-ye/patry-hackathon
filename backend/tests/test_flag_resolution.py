@@ -267,14 +267,18 @@ def test_resolve_unknown_404_already_resolved_409_and_no_register_409(client) ->
     sample_bytes = resolve_sample_xlsx_path().read_bytes()
     assert upload_workbook(client, sample_bytes, filename="sample.xlsx").status_code == 200
 
-    # Unknown flag -> 404
-    assert_error_shape(
-        client.post(
-            "/api/flags/flag-missing_email-oi-999/resolve",
-            json={"action": "set_recipient_email", "email": "x@example.example"},
-        ),
-        expected_status=404,
+    # Unknown flag -> 404 without stray KeyError quotes
+    not_found = client.post(
+        "/api/flags/nope/resolve",
+        json={"action": "set_recipient_email", "email": "x@example.example"},
     )
+    assert_error_shape(not_found, expected_status=404)
+    assert not_found.json()["error"] == "Flag nope not found."
+
+    # Unknown contact PATCH -> 404 without stray KeyError quotes
+    contact_not_found = client.patch("/api/contacts/contact-nope", json={"email": "x@example.example"})
+    assert_error_shape(contact_not_found, expected_status=404)
+    assert contact_not_found.json()["error"] == "Contact contact-nope not found."
 
     # Duplicate recipient email -> 409
     assert_error_shape(
@@ -327,7 +331,11 @@ def test_resolve_leaves_approved_draft_untouched_and_returns_stale_warning(impor
     data = resp.json()
     assert data["drafts_stale"] is True
     assert data["stale_approved_draft_ids"] == ["draft-omar-haddad"]
-    assert isinstance(data["warning"], str) and "draft-omar-haddad" in data["warning"]
+    assert isinstance(data["warning"], str)
+    assert "Omar Haddad" in data["warning"]
+    assert "approved" in data["warning"].lower()
+    assert "stale" in data["warning"].lower()
+    assert "draft-omar-haddad" not in data["warning"]
 
     # Approved draft must remain untouched.
     omar_draft = {d["id"]: d for d in client.get("/api/drafts").json()["drafts"]}["draft-omar-haddad"]
@@ -357,15 +365,27 @@ def test_resolve_persistence_across_reload_and_reimport_replace_contacts(importe
     assert items["OI-020"]["due_date"] == "2026-12-20"
     assert not find_flags(client.get("/api/flags").json()["flags"], person="Felix Arsenault")
 
-    # Re-import with default replace_contacts=false preserves manual contact resolution.
+    # Resolve Omar's missing escalation flag as well.
+    assert client.post(
+        "/api/flags/flag-missing_escalation-omar-haddad/resolve",
+        json={
+            "action": "set_escalation_contact",
+            "name": "Nadia Farouk",
+            "email": "nadia.farouk@velloway.example",
+        },
+    ).status_code == 200
+    assert not find_flags(client.get("/api/flags").json()["flags"], flag_type="missing_escalation", person="Omar Haddad")
+
+    # Re-import with default replace_contacts=false preserves manual contact resolutions.
     assert upload_workbook(client, sample_bytes, filename="sample.xlsx").status_code == 200
     flags_after_reimport = client.get("/api/flags").json()["flags"]
     assert not find_flags(flags_after_reimport, flag_type="missing_email", person="Felix Arsenault")
+    assert not find_flags(flags_after_reimport, flag_type="missing_escalation", person="Omar Haddad")
     # Register item OI-020 reloaded from Excel so missing_due_date reappears on fresh workbook.
     assert find_flags(flags_after_reimport, flag_type="missing_due_date", item_id="OI-020")
 
-    # Re-import with replace_contacts=true resets contacts cleanly from workbook.
-    reset = client.post(
+    # Re-import with replace_contacts=true as query param resets contacts (including Omar's escalation).
+    reset_query = client.post(
         "/api/import",
         params={"replace_contacts": "true"},
         files={
@@ -376,5 +396,37 @@ def test_resolve_persistence_across_reload_and_reimport_replace_contacts(importe
             )
         },
     )
-    assert reset.status_code == 200
-    assert find_flags(reset.json()["flags"], flag_type="missing_email", person="Felix Arsenault")
+    assert reset_query.status_code == 200
+    assert find_flags(reset_query.json()["flags"], flag_type="missing_email", person="Felix Arsenault")
+    assert find_flags(reset_query.json()["flags"], flag_type="missing_escalation", person="Omar Haddad")
+    omar_after_query = {c["name"]: c for c in client.get("/api/contacts").json()["contacts"]}["Omar Haddad"]
+    assert omar_after_query["escalation_contact_email"] is None
+    assert omar_after_query["source"] == "excel"
+
+    # Resolve Omar again, then re-import with replace_contacts=true as multipart form field.
+    assert client.post(
+        "/api/flags/flag-missing_escalation-omar-haddad/resolve",
+        json={
+            "action": "set_escalation_contact",
+            "name": "Nadia Farouk",
+            "email": "nadia.farouk@velloway.example",
+        },
+    ).status_code == 200
+    assert not find_flags(client.get("/api/flags").json()["flags"], flag_type="missing_escalation", person="Omar Haddad")
+
+    reset_form = client.post(
+        "/api/import",
+        data={"replace_contacts": "true"},
+        files={
+            "file": (
+                "sample.xlsx",
+                sample_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert reset_form.status_code == 200
+    assert find_flags(reset_form.json()["flags"], flag_type="missing_escalation", person="Omar Haddad")
+    omar_after_form = {c["name"]: c for c in client.get("/api/contacts").json()["contacts"]}["Omar Haddad"]
+    assert omar_after_form["escalation_contact_email"] is None
+    assert omar_after_form["source"] == "excel"

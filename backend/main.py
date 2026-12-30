@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
-from fastapi import FastAPI, File, HTTPException, UploadFile  # noqa: E402
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile  # noqa: E402
 from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
@@ -74,19 +74,26 @@ def health():
 
 
 @app.post("/api/import")
-async def import_excel(file: UploadFile = File(...), replace_contacts: bool = False):
+async def import_excel(
+    file: UploadFile = File(...),
+    replace_contacts: Optional[bool] = Query(default=None),
+    replace_contacts_form: Optional[bool] = Form(default=None, alias="replace_contacts"),
+):
     if not (file.filename or "").lower().endswith(".xlsx"):
         raise HTTPException(400, "Please upload an .xlsx file.")
     try:
         settings, items, excel_contacts = parse_workbook(await file.read())
     except ImportError_ as e:
         raise HTTPException(400, str(e))
+    effective_replace = (
+        replace_contacts if replace_contacts is not None else bool(replace_contacts_form)
+    )
     with store.lock:
         stamp = rules.archived_timestamp(settings)
         persisted_contacts = store.upsert_excel_contacts(
             excel_contacts,
             stamp=stamp,
-            replace_contacts=replace_contacts,
+            replace_contacts=effective_replace,
         )
         state = AppState(settings=settings, items=items, contacts=persisted_contacts)
         rules.recompute(state)

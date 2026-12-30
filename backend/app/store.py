@@ -28,7 +28,7 @@ class ContactConflictError(ValueError):
     """Raised when a contact violates a uniqueness rule (409)."""
 
 
-class ContactNotFoundError(KeyError):
+class ContactNotFoundError(LookupError):
     """Raised when a contact_id does not exist (404)."""
 
 
