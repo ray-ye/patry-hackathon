@@ -264,3 +264,17 @@ export function ConfirmDialog({ open, title, children, confirmLabel, busyLabel, 
     </dialog>
   );
 }
+
+/** Native checkbox. A disabled one shows its reason as a tooltip and in its accessible name. */
+export function Checkbox({ checked, onChange, label, disabledReason }: {
+  checked: boolean; onChange: (checked: boolean) => void; label: string; disabledReason?: string;
+}) {
+  const disabled = Boolean(disabledReason);
+  return (
+    <span className="inline-flex" title={disabledReason}>
+      <input type="checkbox" checked={!disabled && checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)}
+        aria-label={disabled ? `${label} (unavailable: ${disabledReason})` : label}
+        className={`size-4 shrink-0 accent-accent ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"} ${focusRing}`} />
+    </span>
+  );
+}

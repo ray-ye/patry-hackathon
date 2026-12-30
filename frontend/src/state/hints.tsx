@@ -5,8 +5,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 // live in localStorage; no backend. One hint at a time, bottom-right, never modal.
 
 export type HintEvent =
-  | "first_upload" | "first_auto_draft_all" | "first_mark_received" | "first_approve_draft"
-  | "first_delete_draft" | "first_flag_seen" | "first_ai_edit" | "first_contact_edit"
+  | "first_upload" | "first_auto_draft_all" | "first_batch_draft" | "first_mark_received" | "first_approve_draft"
+  | "first_delete_draft" | "first_batch_delete_drafts" | "first_flag_seen" | "first_ai_edit" | "first_contact_edit"
   | "first_recover_archived" | "first_reply_parse";
 
 interface Hint { id: string; title: string; body: string; event: HintEvent; dismiss_label: string }
@@ -19,12 +19,16 @@ const HINTS: Record<HintEvent, Hint> = {
     title: "Register loaded", body: "Overdue items are grouped by project and by person." },
   first_auto_draft_all: { id: "hint-first-auto-draft-all", event: "first_auto_draft_all", dismiss_label: "Got it",
     title: "Drafts generated", body: "One draft per person who needs chasing. Review each one before approving. Nothing sends automatically." },
+  first_batch_draft: { id: "hint-first-batch-draft", event: "first_batch_draft", dismiss_label: "Got it",
+    title: "Drafted from your selection", body: "Selected items for the same contact share one email at the highest stage. Review before approving. Nothing sends automatically." },
   first_mark_received: { id: "hint-first-mark-received", event: "first_mark_received", dismiss_label: "Got it",
     title: "Item archived", body: "It left the overdue list. Find it any time in Archive." },
   first_approve_draft: { id: "hint-first-approve-draft", event: "first_approve_draft", dismiss_label: "Got it",
     title: "Draft approved", body: "Approval is saved only. The email is not sent." },
   first_delete_draft: { id: "hint-first-delete-draft", event: "first_delete_draft", dismiss_label: "Got it",
     title: "Draft deleted", body: "The items stay overdue until marked received. Auto draft all can draft them again." },
+  first_batch_delete_drafts: { id: "hint-first-batch-delete-drafts", event: "first_batch_delete_drafts", dismiss_label: "Got it",
+    title: "Drafts deleted", body: "Approved drafts are always protected and skipped. The items stay overdue until marked received." },
   first_flag_seen: { id: "hint-first-flag-seen", event: "first_flag_seen", dismiss_label: "Got it",
     title: "Flags, not guesses", body: "Missing or inconsistent data is flagged here instead of guessed." },
   first_ai_edit: { id: "hint-first-ai-edit", event: "first_ai_edit", dismiss_label: "Got it",
