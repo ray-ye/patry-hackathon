@@ -20,11 +20,14 @@ from .models import (
     AIEditResponse,
     AppState,
     Draft,
+    Item,
     Person,
+    SkippedDraft,
+    SkippedItem,
     SkippedPerson,
     Validation,
 )
-from .rules import build_people
+from .rules import ACTIONABLE, STAGE_RANK, build_people, contact_for, email_for
 from .validator import find_dates, validate
 
 
@@ -414,8 +417,15 @@ def ai_chat_draft(
 # ---------- validation context ----------
 
 def _validate_draft(state: AppState, d: Draft) -> Validation:
-    people = {p.name: p for p in build_people(state)}
-    person = people.get(d.person)
+    contact = contact_for(state, d.person)
+    if contact is None and d.to:
+        target_email = d.to.strip().lower()
+        contact = next((c for c in state.contacts if c.email and c.email.strip().lower() == target_email), None)
+    expected_cc = (
+        [contact.escalation_contact_email]
+        if d.stage == "escalate" and contact and contact.escalation_contact_email
+        else []
+    )
     items = [i for i in state.items if i.id in d.item_ids]
     facts_items = [{"id": i.id, "project": i.project,
                     "due_date": i.due_date.isoformat() if i.due_date else None,
@@ -432,7 +442,7 @@ def _validate_draft(state: AppState, d: Draft) -> Validation:
                 allowed.append(date(y or state.settings.today.year, m, dd))
     errors = validate(
         body=d.body, to=d.to, cc=d.cc, person=d.person, stage=d.stage, items=facts_items,
-        other_item_ids=others, expected_cc=person.cc if person else [],
+        other_item_ids=others, expected_cc=expected_cc,
         allowed_dates=allowed, notes_text=notes_text,
     )
     return Validation(ok=not errors, errors=errors)
@@ -443,21 +453,37 @@ def revalidate(state: AppState, d: Draft) -> Draft:
     return d
 
 
-def generate_for(state: AppState, person: Person) -> Optional[Draft]:
+def generate_for(
+    state: AppState,
+    person: Person,
+    *,
+    custom_draft_id: Optional[str] = None,
+    extra_notes: Optional[list[str]] = None,
+) -> Optional[Draft]:
     if not person.email or not person.draft_item_ids:
         return None
     facts = build_facts(state, person)
     base = Draft(
-        id=draft_id(person.name), person=person.name, to=person.email, cc=person.cc,
-        from_name=person.from_name, stage=person.stage, subject=subject_for(facts), body="",
-        item_ids=person.draft_item_ids, validation=Validation(ok=False), source="stub",
+        id=custom_draft_id or draft_id(person.name),
+        person=person.name,
+        to=person.email,
+        cc=person.cc,
+        from_name=person.from_name,
+        stage=person.stage,
+        subject=subject_for(facts),
+        body="",
+        item_ids=person.draft_item_ids,
+        validation=Validation(ok=False),
+        source="stub",
     )
+    prefix_notes = list(extra_notes or [])
 
     if ai.mode() == "stub":
         base.body = template_body(facts)
+        base.generation_notes = prefix_notes
         return revalidate(state, base)
 
-    notes: list[str] = []
+    notes: list[str] = list(prefix_notes)
     errors: list[str] = []
     for attempt in (1, 2):
         try:
@@ -491,25 +517,246 @@ def _matches_person(existing: Draft, person: Person) -> bool:
     )
 
 
-def _sort_drafts(drafts_by_person: dict[str, Draft], people: list[Person]) -> list[Draft]:
+def _sort_draft_list(draft_list: list[Draft], people: list[Person]) -> list[Draft]:
     order = {p.name: idx for idx, p in enumerate(people)}
-    return sorted(drafts_by_person.values(), key=lambda d: (order.get(d.person, 999), d.person))
+    return sorted(draft_list, key=lambda d: (order.get(d.person, 999), d.person, d.id))
+
+
+def _unique_batch_draft_id(name: str, existing_ids: set[str]) -> str:
+    base = draft_id(name)
+    if base not in existing_ids:
+        return base
+    n = 1
+    while f"{base}-batch-{n}" in existing_ids:
+        n += 1
+    return f"{base}-batch-{n}"
+
+
+def _dedupe_ids(raw_ids: list[str]) -> list[str]:
+    unique: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_ids:
+        cleaned = raw.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            unique.append(cleaned)
+    return unique
+
+
+def _skip_reason_for_item(item: Item) -> Optional[tuple[str, str]]:
+    if item.stage == "received":
+        return ("received", "Item is already marked received.")
+    if item.stage == "cancelled":
+        return ("cancelled", "Item is cancelled.")
+    if item.archived:
+        return ("archived", "Item is archived.")
+    if item.stage == "wait":
+        return ("wait", "Item is within the reminder wait window.")
+    if item.stage == "no_due_date":
+        return ("no_due_date", "Item has no due date.")
+    if item.stage == "not_overdue":
+        return ("not_overdue", "Item is not overdue.")
+    if item.stage not in ACTIONABLE:
+        return ("not_overdue", "Item is not actionable.")
+    return None
+
+
+def _contact_for_group(state: AppState, lead: Item, email: Optional[str]):
+    if email:
+        target = email.strip().lower()
+        by_email = next((c for c in state.contacts if c.email and c.email.strip().lower() == target), None)
+        if by_email is not None:
+            return by_email
+    return contact_for(state, lead.owed_by)
+
+
+def _draft_matches_contact(d: Draft, person_name: str, email: str) -> bool:
+    if d.to and d.to.strip().lower() == email.strip().lower():
+        return True
+    return d.person.strip().lower() == person_name.strip().lower()
+
+
+def batch_draft_items(
+    state: AppState,
+    raw_item_ids: list[str],
+) -> tuple[list[Draft], list[SkippedItem]]:
+    """Generate drafts for selected item IDs grouped by contact, returning (generated, skipped_items)."""
+    unique_ids = _dedupe_ids(raw_item_ids)
+    items_by_id = {i.id: i for i in state.items}
+    skipped: list[SkippedItem] = []
+
+    groups: dict[tuple, list[tuple[Item, str]]] = {}
+    group_order: list[tuple] = []
+
+    for iid in unique_ids:
+        item = items_by_id.get(iid)
+        if item is None:
+            skipped.append(SkippedItem(
+                item_id=iid,
+                reason="unknown_item",
+                message=f"Item {iid} was not found in the register.",
+            ))
+            continue
+
+        non_actionable = _skip_reason_for_item(item)
+        if non_actionable is not None:
+            reason, message = non_actionable
+            skipped.append(SkippedItem(item_id=iid, reason=reason, message=message))
+            continue
+
+        recipient_email = email_for(state, item.owed_by, [item])
+        if not recipient_email:
+            skipped.append(SkippedItem(
+                item_id=iid,
+                reason="missing_email",
+                message=f"No email address for {item.owed_by}; cannot draft reminder.",
+            ))
+            continue
+
+        key = ("email", recipient_email.strip().lower())
+        if key not in groups:
+            groups[key] = []
+            group_order.append(key)
+        groups[key].append((item, recipient_email.strip()))
+
+    if not group_order:
+        return [], skipped
+
+    existing_ids = {d.id for d in state.drafts}
+    jobs: list[tuple[Person, str, list[str], Optional[str]]] = []
+
+    for key in group_order:
+        entries = groups[key]
+        group_items = [pair[0] for pair in entries]
+        recipient_email = entries[0][1]
+        group_items.sort(key=lambda i: (-STAGE_RANK[i.stage], -(i.days_overdue or 0), i.id))
+        lead = group_items[0]
+        stage = lead.stage
+        contact = _contact_for_group(state, lead, recipient_email)
+        display_name = contact.name if contact else lead.owed_by
+
+        cc, cc_names = [], []
+        if stage == "escalate" and contact and contact.escalation_contact_email:
+            cc = [contact.escalation_contact_email]
+            cc_names = [contact.escalation_contact_name or contact.escalation_contact_email]
+
+        selected_ids = [i.id for i in group_items]
+        person_obj = Person(
+            name=display_name,
+            email=recipient_email,
+            organisation=(contact.organisation if contact and contact.source == "manual" else None)
+            or lead.organisation
+            or (contact.organisation if contact else None),
+            party_type=(contact.party_type if contact and contact.source == "manual" else None)
+            or lead.party_type
+            or (contact.party_type if contact else None),
+            stage=stage,
+            cc=cc,
+            cc_names=cc_names,
+            item_ids=selected_ids,
+            draft_item_ids=selected_ids,
+            from_name=lead.requested_by,
+            flags=[],
+        )
+
+        matching = [d for d in state.drafts if _draft_matches_contact(d, display_name, recipient_email)]
+        approved_matches = [d for d in matching if d.status == "approved"]
+        unapproved_matches = [d for d in matching if d.status != "approved"]
+
+        extra_notes: list[str] = []
+        replace_id: Optional[str] = None
+        if approved_matches:
+            extra_notes.append(
+                "An approved draft already exists for this contact; the approved draft was left untouched."
+            )
+            if unapproved_matches:
+                replace_id = unapproved_matches[0].id
+                target_id = replace_id
+            else:
+                target_id = _unique_batch_draft_id(display_name, existing_ids)
+                existing_ids.add(target_id)
+        elif unapproved_matches:
+            replace_id = unapproved_matches[0].id
+            target_id = replace_id
+        else:
+            target_id = _unique_batch_draft_id(display_name, existing_ids)
+            existing_ids.add(target_id)
+
+        jobs.append((person_obj, target_id, extra_notes, replace_id))
+
+    def _run_job(job: tuple[Person, str, list[str], Optional[str]]) -> Optional[Draft]:
+        person_obj, target_id, extra_notes, _ = job
+        return generate_for(state, person_obj, custom_draft_id=target_id, extra_notes=extra_notes)
+
+    if len(jobs) == 1:
+        results = [_run_job(jobs[0])]
+    else:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(_run_job, jobs))
+
+    generated: list[Draft] = []
+    replace_ids = {job[3] for job in jobs if job[3] is not None}
+    updated_drafts = [d for d in state.drafts if d.id not in replace_ids]
+    for draft in results:
+        if draft is not None:
+            generated.append(draft)
+            updated_drafts.append(draft)
+
+    state.drafts = _sort_draft_list(updated_drafts, build_people(state))
+    return generated, skipped
+
+
+def batch_delete_drafts(
+    state: AppState,
+    raw_draft_ids: list[str],
+) -> tuple[list[str], list[SkippedDraft]]:
+    """Delete multiple unapproved drafts with partial success; skip approved and unknown IDs."""
+    unique_ids = _dedupe_ids(raw_draft_ids)
+    drafts_by_id = {d.id: d for d in state.drafts}
+    deleted_ids: list[str] = []
+    skipped: list[SkippedDraft] = []
+
+    for did in unique_ids:
+        existing = drafts_by_id.get(did)
+        if existing is None:
+            skipped.append(SkippedDraft(
+                draft_id=did,
+                reason="unknown_draft",
+                message=f"Draft {did} not found.",
+            ))
+        elif existing.status == "approved":
+            skipped.append(SkippedDraft(
+                draft_id=did,
+                reason="approved",
+                message="Approved drafts cannot be deleted.",
+            ))
+        else:
+            deleted_ids.append(did)
+
+    if deleted_ids:
+        deleted_set = set(deleted_ids)
+        state.drafts = [d for d in state.drafts if d.id not in deleted_set]
+    return deleted_ids, skipped
 
 
 def auto_draft_all(state: AppState) -> tuple[int, list[SkippedPerson]]:
     """Idempotent draft generation: at most one draft per actionable Recipient with email."""
     people = build_people(state)
     actionable_names = {p.name for p in people}
-    existing_by_person = {d.person: d for d in state.drafts}
+    existing_by_person: dict[str, list[Draft]] = defaultdict(list)
+    for d in state.drafts:
+        existing_by_person[d.person].append(d)
 
-    kept: dict[str, Draft] = {}
+    kept_by_id: dict[str, Draft] = {}
     to_generate: list[Person] = []
     skipped: list[SkippedPerson] = []
 
     # Preserve already approved/skipped drafts even if all of a Recipient's items were later archived.
-    for name, existing in existing_by_person.items():
-        if name not in actionable_names and existing.status != "draft":
-            kept[name] = existing
+    for name, drafts_for_name in existing_by_person.items():
+        if name not in actionable_names:
+            for existing in drafts_for_name:
+                if existing.status != "draft":
+                    kept_by_id[existing.id] = existing
 
     for person in people:
         if not person.email:
@@ -520,32 +767,38 @@ def auto_draft_all(state: AppState) -> tuple[int, list[SkippedPerson]]:
             ))
             continue
 
-        existing = existing_by_person.get(person.name)
-        if existing is not None:
-            if existing.status == "approved":
-                kept[person.name] = existing
-                skipped.append(SkippedPerson(
-                    person=person.name,
-                    reason="already_approved",
-                    message="Draft is already approved.",
-                ))
-                continue
-            if existing.status == "skipped":
-                kept[person.name] = existing
-                skipped.append(SkippedPerson(
-                    person=person.name,
-                    reason="already_skipped",
-                    message="Draft is already skipped.",
-                ))
-                continue
-            if _matches_person(existing, person):
-                kept[person.name] = existing
-                skipped.append(SkippedPerson(
-                    person=person.name,
-                    reason="already_drafted",
-                    message="Draft already exists for current overdue items.",
-                ))
-                continue
+        person_drafts = existing_by_person.get(person.name, [])
+        approved = [d for d in person_drafts if d.status == "approved"]
+        skipped_legacy = [d for d in person_drafts if d.status == "skipped"]
+        unapproved = [d for d in person_drafts if d.status == "draft"]
+
+        if approved:
+            for d in person_drafts:
+                kept_by_id[d.id] = d
+            skipped.append(SkippedPerson(
+                person=person.name,
+                reason="already_approved",
+                message="Draft is already approved.",
+            ))
+            continue
+        if skipped_legacy:
+            for d in person_drafts:
+                kept_by_id[d.id] = d
+            skipped.append(SkippedPerson(
+                person=person.name,
+                reason="already_skipped",
+                message="Draft is already skipped.",
+            ))
+            continue
+        if unapproved and any(_matches_person(d, person) for d in unapproved):
+            for d in unapproved:
+                kept_by_id[d.id] = d
+            skipped.append(SkippedPerson(
+                person=person.name,
+                reason="already_drafted",
+                message="Draft already exists for current overdue items.",
+            ))
+            continue
 
         to_generate.append(person)
 
@@ -577,27 +830,27 @@ def auto_draft_all(state: AppState) -> tuple[int, list[SkippedPerson]]:
         else:
             with ThreadPoolExecutor(max_workers=4) as pool:
                 results = list(pool.map(lambda p: generate_for(state, p), to_generate))
-        for person, draft in zip(to_generate, results):
+        for draft in results:
             if draft is not None:
-                kept[person.name] = draft
+                kept_by_id[draft.id] = draft
                 generated_count += 1
 
-    state.drafts = _sort_drafts(kept, people)
+    state.drafts = _sort_draft_list(list(kept_by_id.values()), people)
     skipped.sort(key=lambda s: s.person)
     return generated_count, skipped
 
 
 def sync_person_draft(state: AppState, person_name: str) -> None:
-    """Sync a single Recipient's unapproved draft after an item or contact changes."""
-    existing = next((d for d in state.drafts if d.person == person_name), None)
-    if existing is None or existing.status != "draft":
+    """Sync a single Recipient's unapproved drafts after an item or contact changes."""
+    unapproved = [d for d in state.drafts if d.person == person_name and d.status == "draft"]
+    if not unapproved:
         return
 
     people = build_people(state)
     person = next((p for p in people if p.name == person_name), None)
-    drafts_by_person = {d.person: d for d in state.drafts if d.person != person_name}
+    remaining = [d for d in state.drafts if not (d.person == person_name and d.status == "draft")]
     if person is not None and person.email and person.draft_item_ids:
-        updated = generate_for(state, person)
+        updated = generate_for(state, person, custom_draft_id=unapproved[0].id)
         if updated is not None:
-            drafts_by_person[person_name] = updated
-    state.drafts = _sort_drafts(drafts_by_person, people)
+            remaining.append(updated)
+    state.drafts = _sort_draft_list(remaining, people)

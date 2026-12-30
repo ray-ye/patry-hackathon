@@ -29,6 +29,17 @@ DraftSkipReason = Literal[
     "already_approved",
     "already_skipped",
 ]
+BatchSkipReason = Literal[
+    "missing_email",
+    "wait",
+    "no_due_date",
+    "received",
+    "cancelled",
+    "archived",
+    "not_overdue",
+    "unknown_item",
+]
+BatchDeleteSkipReason = Literal["approved", "unknown_draft"]
 
 
 class Settings(BaseModel):
@@ -136,6 +147,26 @@ class Person(BaseModel):
 class SkippedPerson(BaseModel):
     person: str
     reason: DraftSkipReason
+    message: str
+
+
+class BatchDraftRequest(BaseModel):
+    item_ids: list[str] = Field(default_factory=list)
+
+
+class SkippedItem(BaseModel):
+    item_id: str
+    reason: BatchSkipReason
+    message: str
+
+
+class BatchDeleteDraftsRequest(BaseModel):
+    draft_ids: list[str] = Field(default_factory=list)
+
+
+class SkippedDraft(BaseModel):
+    draft_id: str
+    reason: BatchDeleteSkipReason
     message: str
 
 
