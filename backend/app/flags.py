@@ -19,7 +19,7 @@ class FlagValidationError(ValueError):
     """Raised when a flag resolution payload fails validation (400)."""
 
 
-class FlagNotFoundError(KeyError):
+class FlagNotFoundError(LookupError):
     """Raised when flag_id does not exist in the loaded register (404)."""
 
 
@@ -233,11 +233,15 @@ def resolve_flag(state: AppState, flag_id: str, payload: FlagResolveRequest) -> 
         or has_unapproved
         or (flag.type in ("missing_email", "missing_escalation", "missing_due_date", "inconsistent_dates") and now_draft_eligible)
     )
-    warning = (
-        f"Approved draft(s) {', '.join(stale_approved)} were left untouched and may now be stale."
-        if stale_approved
-        else None
-    )
+    if len(stale_approved) == 1:
+        warning = f"An approved draft for {flag.person} was left untouched and may now be stale."
+    elif stale_approved:
+        warning = (
+            f"{len(stale_approved)} approved drafts for {flag.person} "
+            "were left untouched and may now be stale."
+        )
+    else:
+        warning = None
 
     audit_entry = FlagResolutionAudit(
         id=f"res-{len(state.flag_resolutions) + 1}",
