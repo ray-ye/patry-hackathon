@@ -17,12 +17,19 @@ from pydantic import BaseModel  # noqa: E402
 
 from app import ai, drafts, rules, store  # noqa: E402
 from app.excel_import import ImportError_, parse_workbook  # noqa: E402
-from app.models import AppState, Draft  # noqa: E402
+from app.models import (  # noqa: E402
+    AIChatRequest,
+    AIEditRequest,
+    AppState,
+    ContactCreate,
+    ContactUpdate,
+    Draft,
+)
 
 
 @asynccontextmanager
 async def lifespan(_app):
-    store.load()  # restore last session from SQLite
+    store.load()  # restore last session and contacts from SQLite
     yield
 
 
@@ -64,15 +71,21 @@ def health():
 
 
 @app.post("/api/import")
-async def import_excel(file: UploadFile = File(...)):
+async def import_excel(file: UploadFile = File(...), replace_contacts: bool = False):
     if not (file.filename or "").lower().endswith(".xlsx"):
         raise HTTPException(400, "Please upload an .xlsx file.")
     try:
-        settings, items, contacts = parse_workbook(await file.read())
+        settings, items, excel_contacts = parse_workbook(await file.read())
     except ImportError_ as e:
         raise HTTPException(400, str(e))
     with store.lock:
-        state = AppState(settings=settings, items=items, contacts=contacts)
+        stamp = rules.archived_timestamp(settings)
+        persisted_contacts = store.upsert_excel_contacts(
+            excel_contacts,
+            stamp=stamp,
+            replace_contacts=replace_contacts,
+        )
+        state = AppState(settings=settings, items=items, contacts=persisted_contacts)
         rules.recompute(state)
         store.replace(state)
         return {
@@ -90,11 +103,27 @@ def summary():
 
 
 @app.get("/api/items")
-def items(include_archived: bool = False):
+def items(
+    include_archived: bool = False,
+    sort_by: Optional[str] = None,
+    sort_dir: Optional[str] = None,
+):
+    if sort_by is not None and sort_by not in rules.VALID_SORT_BY:
+        allowed = ", ".join(sorted(rules.VALID_SORT_BY))
+        raise HTTPException(400, f"Invalid sort_by '{sort_by}'. Allowed: {allowed}.")
+    if sort_dir is not None and sort_dir not in rules.VALID_SORT_DIR:
+        raise HTTPException(400, f"Invalid sort_dir '{sort_dir}'. Allowed: asc, desc.")
+
     all_items = _state().items
-    if include_archived:
-        return {"items": all_items}
-    return {"items": [i for i in all_items if not i.archived]}
+    result = list(all_items) if include_archived else [i for i in all_items if not i.archived]
+
+    if include_archived and sort_by is None:
+        result = rules.sort_items(result, "archived_at", sort_dir or "desc")
+    elif sort_by is not None:
+        default_dir = "desc" if sort_by == "archived_at" else "asc"
+        result = rules.sort_items(result, sort_by, sort_dir or default_dir)
+
+    return {"items": result}
 
 
 @app.get("/api/people")
@@ -107,12 +136,78 @@ def flags():
     return {"flags": rules.all_flags(_state())}
 
 
+# ---------- contacts database ----------
+
+@app.get("/api/contacts")
+def get_contacts():
+    with store.lock:
+        return {"contacts": store.list_contacts()}
+
+
+@app.post("/api/contacts", status_code=201)
+def create_contact(payload: ContactCreate):
+    with store.lock:
+        try:
+            contact = store.create_contact(
+                name=payload.name,
+                email=payload.email,
+                organisation=payload.organisation,
+                party_type=payload.party_type,
+                escalation_contact_name=payload.escalation_contact_name,
+                escalation_contact_email=payload.escalation_contact_email,
+            )
+        except store.ContactValidationError as e:
+            raise HTTPException(422, str(e))
+        except store.ContactConflictError as e:
+            raise HTTPException(409, str(e))
+
+        s = store.get()
+        if s.settings is not None:
+            s.contacts = store.list_contacts()
+            rules.recompute(s)
+            drafts.sync_person_draft(s, contact.name)
+            store.save()
+        return {"contact": contact}
+
+
+@app.patch("/api/contacts/{contact_id}")
+def patch_contact(contact_id: str, payload: ContactUpdate):
+    with store.lock:
+        updates = {field: getattr(payload, field) for field in payload.model_fields_set}
+        try:
+            contact, previous_name = store.update_contact(contact_id, updates)
+        except store.ContactNotFoundError as e:
+            raise HTTPException(404, str(e))
+        except store.ContactValidationError as e:
+            raise HTTPException(422, str(e))
+        except store.ContactConflictError as e:
+            raise HTTPException(409, str(e))
+
+        s = store.get()
+        if s.settings is not None:
+            if previous_name != contact.name:
+                for item in s.items:
+                    if item.owed_by == previous_name:
+                        item.owed_by = contact.name
+                for draft in s.drafts:
+                    if draft.person == previous_name and draft.status == "draft":
+                        draft.person = contact.name
+            s.contacts = store.list_contacts()
+            rules.recompute(s)
+            drafts.sync_person_draft(s, contact.name)
+            if previous_name != contact.name:
+                drafts.sync_person_draft(s, previous_name)
+            store.save()
+            return {"contact": contact, "flags": rules.all_flags(s)}
+        return {"contact": contact, "flags": []}
+
+
 # ---------- drafts ----------
 
 def _find_draft(s: AppState, draft_id: str) -> Draft:
     d = next((d for d in s.drafts if d.id == draft_id), None)
     if d is None:
-        raise HTTPException(404, f"No draft with id {draft_id}.")
+        raise HTTPException(404, f"Draft {draft_id} not found.")
     return d
 
 
@@ -163,6 +258,49 @@ def edit_draft(draft_id: str, edit: DraftEdit):
         return d
 
 
+@app.post("/api/drafts/{draft_id}/ai-edit")
+def ai_edit(draft_id: str, payload: AIEditRequest):
+    with store.lock:
+        s = _state()
+        d = _find_draft(s, draft_id)
+        if d.status != "draft":
+            raise HTTPException(409, f"Cannot AI-edit a draft with status {d.status}.")
+        instruction = payload.instruction.strip()
+        if not instruction:
+            raise HTTPException(422, "Instruction must be a non-empty string.")
+        try:
+            return drafts.ai_edit_draft(
+                s,
+                d,
+                instruction=instruction,
+                tone=payload.tone,
+                selected_text=payload.selected_text,
+            )
+        except ai.AIUnavailable:
+            raise HTTPException(503, "AI edit unavailable. Draft unchanged; edit manually or retry.")
+
+
+@app.post("/api/drafts/{draft_id}/ai-chat")
+def ai_chat(draft_id: str, payload: AIChatRequest):
+    with store.lock:
+        s = _state()
+        d = _find_draft(s, draft_id)
+        if d.status != "draft":
+            raise HTTPException(409, f"Cannot chat-edit a draft with status {d.status}.")
+        instruction = payload.instruction.strip()
+        if not instruction:
+            raise HTTPException(422, "Instruction must be a non-empty string.")
+        try:
+            return drafts.ai_chat_draft(
+                s,
+                d,
+                messages=payload.messages,
+                instruction=instruction,
+            )
+        except ai.AIUnavailable:
+            raise HTTPException(503, "AI chat unavailable. Draft unchanged; edit manually or retry.")
+
+
 @app.post("/api/drafts/{draft_id}/approve")
 def approve_draft(draft_id: str):
     with store.lock:
@@ -176,8 +314,26 @@ def approve_draft(draft_id: str):
         return d
 
 
-@app.post("/api/drafts/{draft_id}/skip")
+@app.delete("/api/drafts/{draft_id}")
+def delete_draft(draft_id: str):
+    with store.lock:
+        s = _state()
+        d = _find_draft(s, draft_id)
+        if d.status == "approved":
+            raise HTTPException(409, "Cannot delete an approved draft.")
+        s.drafts = [x for x in s.drafts if x.id != draft_id]
+        store.save()
+        return {
+            "deleted": True,
+            "draft_id": d.id,
+            "person": d.person,
+            "item_ids": d.item_ids,
+        }
+
+
+@app.post("/api/drafts/{draft_id}/skip", deprecated=True)
 def skip_draft(draft_id: str):
+    """Legacy deprecated endpoint kept temporarily for backwards compatibility."""
     with store.lock:
         s = _state()
         d = _find_draft(s, draft_id)
@@ -211,6 +367,39 @@ def mark_received(item_id: str):
                 "status": item.status,
                 "stage": item.stage,
                 "date_received": item.date_received.isoformat(),
+                "archived": item.archived,
+                "archived_at": item.archived_at,
+                "archive_reason": item.archive_reason,
+            },
+            "summary": rules.summarize(s),
+        }
+
+
+@app.post("/api/items/{item_id}/recover")
+def recover_item(item_id: str):
+    with store.lock:
+        s = _state()
+        item = next((i for i in s.items if i.id == item_id), None)
+        if item is None:
+            raise HTTPException(404, f"Item {item_id} not found.")
+        if not item.archived:
+            raise HTTPException(409, f"Item {item_id} is not archived.")
+        if item.archive_reason == "cancelled" or item.status.strip().lower() == "cancelled":
+            raise HTTPException(409, f"Cancelled item {item_id} cannot be recovered.")
+        item.status = "Open"
+        item.date_received = None
+        item.archived = False
+        item.archived_at = None
+        item.archive_reason = None
+        rules.recompute(s)
+        store.save()
+        return {
+            "item": {
+                "id": item.id,
+                "status": item.status,
+                "stage": item.stage,
+                "days_overdue": item.days_overdue,
+                "date_received": None,
                 "archived": item.archived,
                 "archived_at": item.archived_at,
                 "archive_reason": item.archive_reason,

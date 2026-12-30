@@ -1,18 +1,22 @@
-# API contract — freeze before coding, change only if both humans agree
+# API contract — freeze before coding, change only if Human 1 and Human 2 agree
 
 Base URL: http://localhost:8000
 All dates: YYYY-MM-DD
 All timestamps: ISO-8601 UTC (YYYY-MM-DDTHH:MM:SSZ)
 Stage enum: reminder_1 | reminder_2 | escalate | wait | no_due_date | received | cancelled | not_overdue
 Item status enum: Open | Received | Cancelled
-Draft status: draft | approved | skipped
-Draft skip reason enum: missing_email | wait_stage | no_due_date | already_drafted | already_approved | already_skipped
+Draft status enum: draft | approved (legacy deprecated: skipped)
+Draft skip reason enum: missing_email | wait_stage | no_due_date | already_drafted | already_approved | already_skipped (already_skipped legacy only)
 Archive reason enum: received | cancelled | manual
+Contact source enum: excel | manual
+AI chat role enum: user | assistant
+Archive sort_by enum: archived_at | due_date | project | owed_by | item | archive_reason
+Archive sort_dir enum: asc | desc
 Error shape: { "error": "what was wrong with the input" }
 
-Mock example: examples/response.json — frontend builds against this
-until the backend is live. An agent that needs a change outside its
-lane stops and asks; it does not change this file itself.
+Mock example: examples/response.json — Frontend Agent builds against this
+until Backend Agent endpoints are live. An agent that needs a change outside its
+lane stops and asks Human 1 and Human 2; it does not change this file itself.
 
 ## Rules
 
@@ -20,25 +24,40 @@ Treat today as Settings date from Excel: 2026-12-29.
 Overdue = Status Open and Date due before today.
 Reminder 1 = overdue, 0 reminders sent. Friendly.
 Reminder 2 = overdue, 1 reminder sent, last reminder >= 7 days ago. Firm, ask delivery date.
-Escalate = overdue, >= 2 reminders sent, last reminder >= 7 days ago. Firm, CC escalation contact, mention blocking impact.
+Escalate = overdue, >= 2 reminders sent, last reminder >= 7 days ago. Firm, CC Escalation Contact, mention blocking impact.
 Wait = overdue, last reminder < 7 days ago. No email.
 No due date = open, missing due date. No email, flag.
-One email per person: combine actionable items, use highest stage among them.
+One email per Recipient: combine actionable items, use highest stage among them.
 Internal staff: same rules, shorter/less formal wording.
 Every email is draft only. Nothing sends by itself.
-Emails must not invent facts or deadlines.
-Auto draft all generates at most one draft per actionable person with email (not one per item); repeating it never creates duplicate drafts.
+Emails must not invent facts, dates, deadlines, Recipients, Escalation Contacts/CCs, items, projects, or blocking impact.
+Auto draft all generates at most one draft per actionable Recipient with email (not one per item); repeating it never creates duplicate drafts.
 Mark received archives the item (`status = "Received"`, `stage = "received"`, `archived = true`, `archive_reason = "received"`). Imported `Received` and `Cancelled` rows also start archived (`archive_reason = "received"` or `"cancelled"`), with `archived_at` anchored to Settings `today` (`<today>T00:00:00Z`). Archived items are hidden from the overdue board, actionable people, draft generation, and default `GET /api/items` (`include_archived=false`).
+Archived `received` (and `manual`) items can be recovered to `Open` via `POST /api/items/{item_id}/recover`; `cancelled` items cannot be recovered.
 Items with `inconsistent_dates` remain actionable and included in drafts alongside their flag.
-Undo/restore of archived items is a non-goal for the hackathon (re-importing the Excel workbook resets state).
+Contacts persist in SQLite (`contacts` table); edits to a Recipient or Escalation Contact immediately recompute flags, people grouping, and unapproved drafts.
+AI draft edits and AI side chat return proposals only; nothing is saved until Project Manager applies the proposal, and validator runs on both proposed and applied text.
 
 Expected sample counts:
 total 42, reminder_1 9, reminder_2 7, escalate 4, wait 4,
 no_due_date 1, received 7, cancelled 1, not_overdue 9, archived 8.
 
+## Non-goals (Hackathon scope)
+
+- No real email sending (drafts and approvals only).
+- No user authentication or login.
+- No inbox or calendar integration.
+- No multi-user permissions or access control.
+- No `DELETE /api/contacts/{contact_id}` endpoint (edit/clear fields instead).
+
 ## POST /api/import
 
 Multipart upload: file=.xlsx
+
+Optional query parameters:
+- `replace_contacts` (boolean, default `false`):
+  - `false` (default): upserts Excel `Contacts` rows into SQLite while preserving manually created or manually edited (`source = "manual"`) contacts.
+  - `true`: resets the SQLite `contacts` table from the uploaded workbook (for deterministic demo resets).
 
 Response:
 {
@@ -83,6 +102,16 @@ Query parameters:
 - `include_archived` (boolean, default `false`):
   - `GET /api/items` or `GET /api/items?include_archived=false`: returns active (non-archived) items only (`archived == false`).
   - `GET /api/items?include_archived=true`: returns all items including archived items, used by the Archive view.
+- `sort_by` (optional enum: `archived_at | due_date | project | owed_by | item | archive_reason`):
+  - When `include_archived=true` and `sort_by` is omitted, defaults to `archived_at`.
+- `sort_dir` (optional enum: `asc | desc`):
+  - When `include_archived=true` and `sort_dir` is omitted, defaults to `desc`.
+
+Sorting rules (backend-driven):
+- Stable tie-breaker is always `id asc` (e.g., `OI-010` before `OI-013`).
+- `null` values in the sorted column always sort last regardless of `asc` or `desc`.
+- Invalid `sort_by` or `sort_dir` returns `400` or `422` with `{ "error": "..." }` (never silent re-ordering).
+- Frontend Agent preserves backend-returned item order and does not invent conflicting client-side archive sorting.
 
 Response:
 {
@@ -120,22 +149,28 @@ Nullable fields: email, due_date, date_received, last_reminder, blocking, notes,
 days_overdue is null when not overdue, no due date, or archived.
 On initial Excel import, `Open` rows start `archived: false`, `archived_at: null`, `archive_reason: null`; imported `Received` and `Cancelled` rows start `archived: true`, `archive_reason: "received"` or `"cancelled"`, `date_received` from Excel if present, and `archived_at` anchored to Settings `today` (`"<today>T00:00:00Z"`). On the sample register, default `GET /api/items` returns 34 active items and `GET /api/items?include_archived=true` returns all 42 items (8 archived).
 
-### Archive view data needs
+### Archive view data and UI needs
 
-Frontend Agent builds the Archive view from `GET /api/items?include_archived=true` filtered to `archived === true`.
+Frontend Agent builds the Archive view from `GET /api/items?include_archived=true&sort_by=<field>&sort_dir=<dir>` filtered to `archived === true`.
 Each archived row displays:
 - `id` (item ID)
 - `project`
 - `item` (description)
-- `owed_by`
+- `owed_by` (Recipient)
 - `due_date`
 - `date_received` and/or `archived_at` (received/archived date)
 - `archive_reason` (`received | cancelled | manual`)
+- **Recover** action button (enabled for `received` and `manual`; disabled/hidden with explanation for `cancelled`).
+
+Sorting UI notes for Frontend Agent:
+- Provide clickable column headers and/or sort dropdown with clear direction indicator (`asc` / `desc`).
+- Default UI sort matches backend default (`archived_at desc`).
+- Preserve selected `sort_by` and `sort_dir` after Recover actions or search/filter updates.
 
 ## GET /api/people
 
-Grouped actionable people only: reminder_1, reminder_2, escalate.
-People with missing email still appear, with flag, but no draft is generated.
+Grouped actionable Recipients only: reminder_1, reminder_2, escalate.
+Recipients with missing email still appear, with flag, but no draft is generated.
 
 Response:
 {
@@ -153,23 +188,148 @@ Response:
   ]
 }
 
+## Contacts Database (SQLite)
+
+Contacts persist in SQLite (`contacts` table) rather than transient import memory.
+
+Contact object shape:
+{
+  "id": "contact-avery-stone",
+  "name": "Avery Stone",
+  "email": "avery.stone@corvane.example",
+  "organisation": "Corvane Civil Consulting",
+  "party_type": "Consultant",
+  "escalation_contact_name": "Renee Okafor",
+  "escalation_contact_email": "renee.okafor@corvane.example",
+  "created_at": "2026-12-29T00:00:00Z",
+  "updated_at": "2026-12-29T00:00:00Z",
+  "source": "excel"
+}
+
+Nullable fields: `email`, `organisation`, `party_type`, `escalation_contact_name`, `escalation_contact_email`.
+`source` enum: `excel | manual`.
+
+Import upsert rules (`POST /api/import`):
+- Upsert each Excel `Contacts` row by normalized lowercase `email` when present; otherwise match by normalized `(name, organisation)`.
+- Contacts with missing email (e.g., Felix Arsenault) are still stored with `email: null` and keep the `missing_email` flag.
+- When `replace_contacts=false` (default), import does not delete or overwrite existing `source: "manual"` contacts; `replace_contacts=true` resets contacts cleanly from the uploaded workbook for demo runs.
+
+### GET /api/contacts
+
+Response (`200`):
+{
+  "contacts": [
+    {
+      "id": "contact-avery-stone",
+      "name": "Avery Stone",
+      "email": "avery.stone@corvane.example",
+      "organisation": "Corvane Civil Consulting",
+      "party_type": "Consultant",
+      "escalation_contact_name": "Renee Okafor",
+      "escalation_contact_email": "renee.okafor@corvane.example",
+      "created_at": "2026-12-29T00:00:00Z",
+      "updated_at": "2026-12-29T00:00:00Z",
+      "source": "excel"
+    }
+  ]
+}
+
+Sorted deterministically by `name asc`, `id asc`.
+
+### POST /api/contacts
+
+Create a manual contact (`source: "manual"`).
+
+Request:
+{
+  "name": "Jordan Vale",
+  "email": "jordan.vale@northwind.example",
+  "organisation": "Northwind Civil",
+  "party_type": "Consultant",
+  "escalation_contact_name": "Morgan Reed",
+  "escalation_contact_email": "morgan.reed@northwind.example"
+}
+
+Response (`201`):
+{
+  "contact": {
+    "id": "contact-jordan-vale",
+    "name": "Jordan Vale",
+    "email": "jordan.vale@northwind.example",
+    "organisation": "Northwind Civil",
+    "party_type": "Consultant",
+    "escalation_contact_name": "Morgan Reed",
+    "escalation_contact_email": "morgan.reed@northwind.example",
+    "created_at": "2026-12-29T00:00:00Z",
+    "updated_at": "2026-12-29T00:00:00Z",
+    "source": "manual"
+  }
+}
+
+### PATCH /api/contacts/{contact_id}
+
+Update any editable contact fields (`name`, `email`, `organisation`, `party_type`, `escalation_contact_name`, `escalation_contact_email`). Setting a nullable field to `null` or `""` clears it. Marks `source: "manual"` and updates `updated_at`.
+
+Request:
+{
+  "email": "felix.arsenault@merrowby.example",
+  "escalation_contact_name": "Samira Patel",
+  "escalation_contact_email": "samira.patel@merrowby.example"
+}
+
+Response (`200`):
+{
+  "contact": {
+    "id": "contact-felix-arsenault",
+    "name": "Felix Arsenault",
+    "email": "felix.arsenault@merrowby.example",
+    "organisation": "Merrowby Surveying",
+    "party_type": "Consultant",
+    "escalation_contact_name": "Samira Patel",
+    "escalation_contact_email": "samira.patel@merrowby.example",
+    "created_at": "2026-12-29T00:00:00Z",
+    "updated_at": "2026-12-29T00:00:00Z",
+    "source": "manual"
+  },
+  "flags": []
+}
+
+Side effects when a register is loaded:
+- Recomputes `GET /api/people`, flags (`missing_email`, `missing_escalation`), and unapproved drafts immediately:
+  - Adding an email to a missing-email Recipient clears `missing_email` and enables `POST /api/drafts` to generate a draft for them.
+  - Clearing an email re-adds `missing_email` and removes any unapproved draft for that Recipient.
+  - Adding/updating an Escalation Contact email updates `cc` in `GET /api/people`, clears `missing_escalation`, and regenerates/revalidates any unapproved escalation draft (approved drafts stay untouched).
+  - Clearing an Escalation Contact email for an `escalate` Recipient re-adds `missing_escalation` and clears `cc` on unapproved drafts.
+
+Contact validation & errors:
+- `name` must be non-empty (`400`/`422`).
+- `email` and `escalation_contact_email`, when non-null, must match valid email syntax (`400`/`422`).
+- Duplicate non-null `email` (case-insensitive) across two different contacts returns `409` `{ "error": "A contact with email <email> already exists." }`.
+- Unknown `contact_id` returns `404` `{ "error": "Contact <contact_id> not found." }`.
+- `DELETE /api/contacts/{contact_id}` is a non-goal for the hackathon.
+
+Frontend UI notes for Contacts:
+- Provide a Contacts table/list showing Recipient email, organisation, party type, Escalation Contact name/email, and `source`.
+- Support editing Recipient email and Escalation Contact fields with Save/Cancel controls, inline validation/error messages, and immediate refresh of People, Flags, Drafts, and Summary after Save.
+
 ## POST /api/drafts
 
 Powers the **Auto draft all** button on the Overdue page (no separate endpoint required).
-Generate one draft per actionable overdue person with email (not one draft per item).
+Generate one draft per actionable overdue Recipient with email (not one draft per item).
 AI writes body from structured facts. Stub/template allowed in dev, source must say which.
 Drafts remain `status: "draft"` only. Nothing sends automatically.
 
 Request body: optional / empty (`{}` allowed for backwards compatibility).
 
 Duplicate / idempotency behavior:
-- Pressing **Auto draft all** twice must never create duplicate drafts for the same person/item set.
-- If a person already has a draft matching their current actionable `item_ids`:
-  - Existing `status: "draft"` -> keep existing draft, do not duplicate, record person in `skipped_people` with reason `already_drafted`.
+- Pressing **Auto draft all** twice must never create duplicate drafts for the same Recipient/item set.
+- If a Recipient already has a draft matching their current actionable `item_ids`:
+  - Existing `status: "draft"` -> keep existing draft, do not duplicate, record Recipient in `skipped_people` with reason `already_drafted`.
   - Existing `status: "approved"` -> keep existing draft unchanged, record reason `already_approved`.
-  - Existing `status: "skipped"` -> keep existing draft unchanged, record reason `already_skipped`.
-- People who cannot be drafted are included in `skipped_people` with reason `missing_email`, `wait_stage`, or `no_due_date`.
-- If a person's actionable `item_ids` changed (for example, after an item was archived) and their draft is still `draft`, update/regenerate that single draft in place rather than creating a second draft.
+  - Legacy `status: "skipped"` (if present) -> keep unchanged, record reason `already_skipped`.
+- If a Recipient's draft was previously deleted via `DELETE /api/drafts/{draft_id}`, pressing **Auto draft all** again regenerates a new `draft` for them (counted in `generated_count`, not skipped).
+- Recipients who cannot be drafted are included in `skipped_people` with reason `missing_email`, `wait_stage`, or `no_due_date`.
+- If a Recipient's actionable `item_ids` changed (for example, after an item was archived or recovered) and their draft is still `draft`, update/regenerate that single draft in place rather than creating a second draft.
 
 Response:
 {
@@ -209,7 +369,7 @@ Additive response fields (backwards-compatible with callers reading `drafts` onl
 - `generated_count`: integer count of drafts newly created or regenerated in this call.
 - `skipped_count`: integer equal to `skipped_people.length`.
 - `skipped_people`: array of `{ "person": string, "reason": DraftSkipReason, "message": string }`.
-- `drafts`: full list of current drafts (at most one per person).
+- `drafts`: full list of current drafts (at most one per Recipient).
 
 source enum: ai | stub | template
 
@@ -234,15 +394,125 @@ Request:
 }
 
 Response: updated draft object, validation rerun.
+Also used as the **Apply** step for proposals returned by `POST /api/drafts/{draft_id}/ai-edit` and `POST /api/drafts/{draft_id}/ai-chat`.
+Returns `409` if draft status is `approved` (or legacy `skipped`).
+
+## POST /api/drafts/{draft_id}/ai-edit
+
+Project Manager asks AI to revise an existing unapproved draft (`status == "draft"`). Returns a **proposal only** — does not overwrite the stored draft until Project Manager clicks Apply (via `PATCH /api/drafts/{draft_id}`).
+
+Request:
+{
+  "instruction": "Make the opening shorter and highlight the stormwater impact.",
+  "tone": "concise",
+  "selected_text": null
+}
+
+Fields:
+- `instruction`: required non-empty string.
+- `tone`: optional string (`friendly | firm | concise | neutral` or free-text hint; nullable).
+- `selected_text`: optional snippet from current body to focus revision (nullable).
+
+Response (`200`):
+{
+  "draft_id": "draft-avery-stone",
+  "proposed_subject": "Escalation: Outstanding items for Project Alder, Project Birch and Project Cedar",
+  "proposed_body": "...",
+  "change_summary": "Tightened the opening sentence while preserving all four items, due dates, and blocking impacts.",
+  "validation": { "ok": true, "errors": [] },
+  "source": "ai",
+  "provider": "configured_provider"
+}
+
+Rules:
+- Validator runs automatically on `proposed_subject` and `proposed_body` against the draft's locked facts (`to`, `cc`, `item_ids`, projects, due dates, blocking impacts).
+- AI must never invent facts, dates, deadlines, Recipients, Escalation Contacts/CCs, items, projects, or blocking impact, and cannot alter `to`, `cc`, `item_ids`, or `stage`.
+- If validation fails, return `200` with `validation: { "ok": false, "errors": [...] }` so Project Manager can inspect errors and reject or refine; never auto-apply invalid proposals.
+- Apply flow: Frontend Agent calls `PATCH /api/drafts/{draft_id}` with `{ "subject": proposed_subject, "body": proposed_body }`, which saves and reruns validation.
+- Reject flow: Frontend Agent discards the proposal locally; stored draft remains untouched.
+- Status guard: returns `404` for unknown/deleted `draft_id`; returns `409` for `approved` (or legacy `skipped`) drafts.
+- Errors: `400`/`422` for blank/invalid `instruction`; `502`/`503` `{ "error": "AI edit unavailable. Draft unchanged; edit manually or retry." }` when live AI provider fails (in dev `stub` mode with no API key, Backend Agent may return a deterministic validated `source: "stub"` proposal).
+
+Frontend UI notes for AI edit:
+- Disable submit while loading (`"Revising..."`), preview proposed subject/body alongside `change_summary` and validation errors (if any), require explicit **Apply** or **Reject**, block Apply when `validation.ok === false`, and surface inline errors without losing draft edits.
+
+## POST /api/drafts/{draft_id}/ai-chat
+
+Stateless conversational revision scoped to a single unapproved draft (`status == "draft"`). Frontend Agent stores chat history per `draft_id` in client memory and sends prior turns + latest instruction on each request.
+
+Request:
+{
+  "messages": [
+    { "role": "user", "content": "Make this shorter." },
+    { "role": "assistant", "content": "I shortened the intro while keeping all item details." }
+  ],
+  "instruction": "Keep the tone firm and mention that the Escalation Contact is copied."
+}
+
+Fields:
+- `messages`: optional array (default `[]`) of `{ "role": "user" | "assistant", "content": string }`.
+- `instruction`: required non-empty latest Project Manager prompt.
+
+Response (`200`):
+{
+  "draft_id": "draft-avery-stone",
+  "assistant_message": "I kept the tone firm and confirmed Renee Okafor is copied while keeping all four items and due dates.",
+  "proposed_subject": "Escalation: Outstanding items for Project Alder, Project Birch and Project Cedar",
+  "proposed_body": "...",
+  "change_summary": "Adjusted tone to firm and confirmed Escalation Contact CC wording.",
+  "validation": { "ok": true, "errors": [] },
+  "source": "ai",
+  "provider": "configured_provider"
+}
+
+Rules:
+- Scoped strictly to one `draft_id` / Recipient / `item_ids` set. AI cannot modify `to`, `cc`, `item_ids`, or `stage`.
+- `proposed_subject` / `proposed_body` may be `null` only if the assistant answered a question without proposing an edit; whenever proposed text is returned, validator runs on it.
+- Proposed changes are NEVER saved automatically; Project Manager clicks **Apply** (calling `PATCH /api/drafts/{draft_id}`), which persists and reruns validation.
+- Privacy & safety: no real email sending, no API keys or secrets returned in chat messages, sample/made-up data only.
+- Errors: `404` unknown/deleted `draft_id`; `409` `approved` (or legacy `skipped`) draft; `400`/`422` blank instruction or invalid message role; `502`/`503` AI provider error without changing the stored draft.
+
+Frontend UI notes for AI side chat:
+- Each draft detail panel has an **AI** button opening a collapsible side chat panel for that draft.
+- Empty state: show 2-3 quick prompt suggestions (e.g., "Make shorter", "Soften tone", "Highlight blocking impact").
+- Loading state: disable send/input while pending and show loading state.
+- Error state: render inline error message inside chat with retry; keep history and draft intact.
+- Close / switch draft behavior: if an unapplied proposal is open, warn Project Manager before discarding or closing.
 
 ## POST /api/drafts/{draft_id}/approve
 
-Response: draft object with status approved.
-Does not send email.
+Response: draft object with status `approved`.
+Does not send email. Returns `409` if `validation.ok === false`.
 
-## POST /api/drafts/{draft_id}/skip
+## DELETE /api/drafts/{draft_id}
 
-Response: draft object with status skipped.
+Replaces the legacy **Skip draft** workflow with **Delete draft**.
+
+Response (`200`):
+{
+  "deleted": true,
+  "draft_id": "draft-daniel-cho",
+  "person": "Daniel Cho",
+  "item_ids": ["OI-009"]
+}
+
+Behavior:
+- Removes the draft from the draft list (`GET /api/drafts` no longer returns it).
+- Does not send email.
+- Underlying items remain overdue and unchanged in `GET /api/items`, `GET /api/people`, and `GET /api/summary`.
+- If Project Manager explicitly presses **Auto draft all** (`POST /api/drafts`) again later, the deleted draft may be regenerated as a fresh `draft` (counted in `generated_count`).
+- Errors:
+  - Unknown or already-deleted `draft_id` -> `404` `{ "error": "Draft <draft_id> not found." }`.
+  - Deleting an `approved` draft -> `409` `{ "error": "Cannot delete an approved draft." }`.
+
+Frontend UI notes for Delete draft:
+- Rename button from `Skip` to `Delete draft`.
+- Always show a confirmation dialog before calling `DELETE /api/drafts/{draft_id}` so Project Manager cannot delete a draft accidentally.
+- Disable action while request is pending; show inline error if blocked (e.g., `409`).
+
+## POST /api/drafts/{draft_id}/skip (Deprecated — legacy only)
+
+Deprecated in favor of `DELETE /api/drafts/{draft_id}`. Frontend Agent must use **Delete draft** instead. Backend Agent may retain `/skip` only for temporary backwards compatibility with legacy tests; new workflows use `draft | approved` statuses only.
 
 ## POST /api/items/{item_id}/received
 
@@ -279,21 +549,79 @@ Side effects:
 - Item appears in `GET /api/items?include_archived=true` for the Archive view.
 - Summary counts: `total` remains the full register total (all 8 stage buckets sum to `total`), the item's prior stage bucket decrements by 1 (`OI-002`: `reminder_2` 7 -> 6), `received` increments by 1 (7 -> 8), and additive `archived` increments by 1.
 - Draft sync:
-  - If the person has no actionable items left, their unapproved draft is removed.
-  - If the person still has actionable items, their unapproved draft is regenerated without the archived item and recomputed at the highest remaining stage (clearing escalation CC if stage drops below `escalate`).
-  - Already `approved` or `skipped` drafts are left untouched.
-- Undo / restore: non-goal for hackathon (re-uploading the Excel register resets state).
+  - If the Recipient has no actionable items left, their unapproved draft is removed.
+  - If the Recipient still has actionable items, their unapproved draft is regenerated without the archived item and recomputed at the highest remaining stage (clearing Escalation Contact CC if stage drops below `escalate`).
+  - Already `approved` (or legacy `skipped`) drafts are left untouched.
+
+## POST /api/items/{item_id}/recover
+
+Triggered when the Project Manager presses **Recover** on an archived entry in the Archive view.
+
+Response (`200`):
+{
+  "item": {
+    "id": "OI-002",
+    "status": "Open",
+    "stage": "reminder_2",
+    "days_overdue": 14,
+    "date_received": null,
+    "archived": false,
+    "archived_at": null,
+    "archive_reason": null
+  },
+  "summary": {
+    "total": 42,
+    "reminder_1": 9,
+    "reminder_2": 7,
+    "escalate": 4,
+    "wait": 4,
+    "no_due_date": 1,
+    "received": 7,
+    "cancelled": 1,
+    "not_overdue": 9,
+    "archived": 8
+  }
+}
+
+Side effects:
+- Sets `archived = false`, `archived_at = null`, `archive_reason = null`, `status = "Open"`, and clears `date_received = null`.
+- Recomputes `stage`, `days_overdue`, and `flags` from `due_date`, `reminders_sent`, `last_reminder`, and `Settings`.
+- Item immediately reappears in default `GET /api/items` (`include_archived=false`), the Overdue board (if stage is overdue/wait), and `GET /api/people` (if stage is actionable).
+- Updates `summary` counts (`archived` decrements by 1, `received` decrements by 1, recomputed stage bucket increments by 1; `total` unchanged).
+- Drafts are **not** auto-created on recover; Project Manager can press **Auto draft all** (`POST /api/drafts`) to draft or update unapproved drafts (already `approved` drafts stay untouched).
+
+Errors:
+- Unknown `item_id` -> `404` `{ "error": "Item OI-999 not found." }`.
+- Item is not archived -> `409` `{ "error": "Item OI-001 is not archived." }`.
+- Item is `cancelled` (`archive_reason == "cancelled"`) -> `409` `{ "error": "Cancelled item OI-023 cannot be recovered." }`.
+- No register loaded -> `409` `{ "error": "No register loaded yet. Upload the Excel file first." }`.
+
+Frontend UI notes for Recover:
+- Show a lightweight confirmation dialog or undo-style toast confirmation when recovering an archived item.
+- Keep current Archive `sort_by` and `sort_dir` intact and refresh Archive, Overdue, People, and Summary counts.
 
 ## Error shapes
 
 All error responses return `{ "error": "human-readable message" }`:
-- `400` / `422`: invalid or unreadable `.xlsx` upload, missing required sheets/columns, malformed JSON body.
-- `404`: unknown `item_id` (e.g. `POST /api/items/OI-999/received`) or unknown `draft_id` (`PATCH`, `/approve`, `/skip`).
+- `400` / `422`:
+  - Invalid or unreadable `.xlsx` upload, missing required sheets/columns, malformed JSON body.
+  - Blank/invalid AI `instruction`, invalid AI chat `role`.
+  - Invalid `sort_by` or `sort_dir` on `GET /api/items`.
+  - Blank contact `name` or invalid email syntax on `POST /api/contacts` or `PATCH /api/contacts/{contact_id}`.
+- `404`:
+  - Unknown `item_id` (`POST /api/items/{id}/received`, `POST /api/items/{id}/recover`).
+  - Unknown or already-deleted `draft_id` (`PATCH`, `DELETE`, `/approve`, `/ai-edit`, `/ai-chat`, legacy `/skip`).
+  - Unknown `contact_id` (`PATCH /api/contacts/{contact_id}`).
 - `409`:
   - Action called before Excel register is imported (`"No register loaded yet. Upload the Excel file first."`).
   - Archiving an item that is already archived, received, or cancelled (`"Item OI-002 is already archived."`).
-  - Duplicate draft conflict if an explicit conflict prevents updating an existing draft (`"Draft already exists for Avery Stone with the same item set."`); normal repeated `POST /api/drafts` calls succeed with `200`, `generated_count: 0`, and `skipped_people` populated.
-- `502` / `503`: external AI provider error only when fallback to template/stub is unavailable; never crashes import or overdue board reads.
+  - Recovering an item that is not archived (`"Item OI-001 is not archived."`) or is cancelled (`"Cancelled item OI-023 cannot be recovered."`).
+  - Editing, AI-editing, AI-chatting, or deleting an `approved` draft (`"Cannot delete an approved draft."` / `"Cannot AI-edit a draft with status approved."`).
+  - Approving a draft whose `validation.ok === false`.
+  - Duplicate non-null email on `POST /api/contacts` or `PATCH /api/contacts/{contact_id}`.
+  - Duplicate draft conflict only if an explicit conflict prevents updating an existing draft; normal repeated `POST /api/drafts` calls succeed with `200`, `generated_count: 0`, and `skipped_people` populated.
+- `502` / `503`:
+  - External AI provider error on draft generation (when fallback is unavailable), `POST /api/drafts/{draft_id}/ai-edit`, or `POST /api/drafts/{draft_id}/ai-chat`. Never modifies stored drafts and never crashes import or overdue board reads.
 
 ## First-time hints popup (Frontend-only)
 
@@ -319,12 +647,16 @@ Hint object shape (Frontend):
 }
 
 Hint event enum and required copy intent:
-- `first_upload`: register loaded; overdue items are grouped by project and by person.
-- `first_auto_draft_all`: drafts generated (one per actionable person); review before approving — nothing sends automatically.
+- `first_upload`: register loaded; overdue items are grouped by project and by Recipient.
+- `first_auto_draft_all`: drafts generated (one per actionable Recipient); review before approving — nothing sends automatically.
 - `first_mark_received`: entry archived and removed from the overdue list.
 - `first_approve_draft`: draft approved only; email is not sent.
-- `first_skip_draft`: draft skipped; item remains overdue unless marked received/archived.
+- `first_delete_draft`: draft deleted; items stay overdue unless marked received/archived and can be re-drafted via Auto draft all. *(Replaces legacy `first_skip_draft`.)*
 - `first_flag_seen`: missing or inconsistent data is flagged instead of guessed.
+- `first_ai_edit`: AI proposed a revision from register facts; click Apply to save or Reject to discard.
+- `first_ai_chat`: AI side chat is scoped to this draft only; apply proposals explicitly to save.
+- `first_contact_edit`: contact saved to the database; flags, recipients, and CCs updated automatically.
+- `first_recover_archived`: archived entry recovered to Open; run Auto draft all if you want a new draft.
 - `first_reply_parse`: proposed reply updates require Project Manager approval before applying (only active if Reply Inbox exists).
 
 ## POST /api/replies/parse
@@ -384,7 +716,7 @@ Response:
   "items": []
 }
 
-Only apply proposals PM approved in UI.
+Only apply proposals Project Manager approved in UI.
 
 ## Flags
 
@@ -408,30 +740,41 @@ Required sample flags:
 
 ## Tricky cases
 
-- Avery Stone mixed stages -> one escalate draft, CC Renee Okafor.
-- Omar Haddad escalate + reminder_1 -> one escalate draft, CC empty, missing_escalation flag.
-- Wesley Tan escalate -> one escalate draft, CC empty, missing_escalation flag.
-- Bianca Rossi OI-032 inconsistent_dates -> flagged and remains actionable/included in Bianca's draft alongside OI-031.
-- Felix Arsenault missing email -> person appears with flag, no draft; listed in `skipped_people` with reason `missing_email` on `POST /api/drafts`.
+- Avery Stone mixed stages -> one escalate draft, CC Renee Okafor (Escalation Contact).
+- Omar Haddad escalate + reminder_1 -> one escalate draft, CC empty, `missing_escalation` flag.
+- Wesley Tan escalate -> one escalate draft, CC empty, `missing_escalation` flag.
+- Bianca Rossi OI-032 `inconsistent_dates` -> flagged and remains actionable/included in Bianca's draft alongside OI-031.
+- Felix Arsenault missing email -> Recipient appears with flag, no draft; listed in `skipped_people` with reason `missing_email` on `POST /api/drafts`.
 - Tara Nguyen internal reminder_1 -> friendly/shorter draft.
-- Wait items never appear in drafts; wait-only people (Priya Nair, Ingrid Solberg, Owen Fitzgerald) appear in `skipped_people` with reason `wait_stage`.
+- Wait items never appear in drafts; wait-only Recipients (Priya Nair, Ingrid Solberg, Owen Fitzgerald) appear in `skipped_people` with reason `wait_stage`.
 - Received/cancelled/not_overdue items never appear in drafts.
-- Auto draft all pressed twice -> second `POST /api/drafts` returns `200` with `generated_count: 0`, zero duplicate drafts, and existing recipients listed in `skipped_people` (`already_drafted`, `already_approved`, or `already_skipped`).
+- Auto draft all pressed twice -> second `POST /api/drafts` returns `200` with `generated_count: 0`, zero duplicate drafts, and existing Recipients listed in `skipped_people` (`already_drafted` or `already_approved`).
+- Delete draft -> `DELETE /api/drafts/draft-daniel-cho` removes Daniel Cho's draft while `OI-009` remains overdue; pressing Auto draft all again regenerates Daniel Cho's draft (`generated_count: 1`). Deleting an `approved` draft returns `409`; deleting an already-deleted draft returns `404`.
+- AI edit & AI side chat -> asking AI to invent a deadline (e.g., "tell them it's due Friday") returns `validation.ok: false` with errors and never modifies the stored draft unless valid text is applied via `PATCH /api/drafts/{draft_id}`. Calling `/ai-edit` or `/ai-chat` on an `approved` draft returns `409`.
+- Contacts DB edit -> adding an email for Felix Arsenault via `PATCH /api/contacts/{id}` clears his `missing_email` flag and allows Auto draft all to create his draft; adding an Escalation Contact email for Omar Haddad clears `missing_escalation` and updates his unapproved draft CC. Re-uploading Excel with default `replace_contacts=false` preserves those manual contact edits.
 - Mark received on Avery Stone `OI-002` -> archives `OI-002` (`archived: true`, `archived_at: "2026-12-29T00:00:00Z"`, `archive_reason: "received"`), hides it from default `GET /api/items` (33 active) and `GET /api/people`, updates summary (`reminder_2: 6`, `received: 8`, `escalate: 4`, `archived: 9`), regenerates Avery's unapproved draft without `OI-002`, and exposes `OI-002` via `GET /api/items?include_archived=true`.
 - Mark received on Tara Nguyen `OI-035` (her only actionable item) -> archives `OI-035`, removes Tara from `GET /api/people`, and removes her unapproved draft.
 - Mark received called twice on `OI-002` -> returns `409` `{ "error": "..." }` without double-counting `received` or `archived`.
+- Recover received item (`OI-002` or imported `OI-010`) -> sets `archived: false`, `archived_at: null`, `archive_reason: null`, `date_received: null`, `status: "Open"`, recomputes stage (`OI-002` -> `reminder_2`, `OI-010` -> `reminder_2`), updates summary, re-adds item to active lists without auto-creating a draft; subsequent Auto draft all drafts or updates the Recipient's unapproved draft.
+- Recover cancelled item (`OI-023`) -> returns `409` `{ "error": "Cancelled item OI-023 cannot be recovered." }` and leaves `OI-023` archived.
+- Archive sorting -> `GET /api/items?include_archived=true&sort_by=due_date&sort_dir=asc` returns items sorted by `due_date asc` with `null` values last and `id asc` tie-breaker; invalid `sort_by` returns `400`/`422` `{ "error": "..." }`.
 
 ## Acceptance notes
 
 ### Backend Agent
-- Keep `POST /api/drafts` idempotent across repeated calls: never create duplicate drafts for the same person/item set; return `generated_count`, `skipped_count`, `skipped_people`, and `drafts`.
-- Persist `archived`, `archived_at`, `archive_reason`, and `date_received` on items; enforce `GET /api/items?include_archived=false` default filtering and `include_archived=true` Archive view support.
-- Ensure archived items never appear in `GET /api/people` or `POST /api/drafts`, update summary counts accurately (stage buckets sum to `total`, additive `archived` count tracks archived rows), and return `404`/`409` contract error shapes on unknown or already-archived items.
-- Do not add backend endpoints or database tables for first-time UI hints.
-- Never send real email; all drafts remain draft/approved/skipped records only.
+- Persist contacts in a SQLite `contacts` table with upsert on `POST /api/import` (match by email else name+organisation; preserve `source: "manual"` unless `replace_contacts=true`) and support `GET /api/contacts`, `POST /api/contacts`, and `PATCH /api/contacts/{contact_id}` with immediate recompute of flags, people, and unapproved drafts.
+- Implement `POST /api/drafts/{draft_id}/ai-edit` and stateless `POST /api/drafts/{draft_id}/ai-chat` returning validated proposals only (never mutating stored drafts until `PATCH /api/drafts/{draft_id}`), blocking `approved` drafts (`409`), and enforcing zero invented facts/dates/CCs/items.
+- Implement `DELETE /api/drafts/{draft_id}` removing unapproved drafts (blocking `approved` drafts with `409`, unknown/deleted with `404`), leaving items overdue, and allowing Auto draft all to regenerate deleted drafts when explicitly run again.
+- Implement `POST /api/items/{item_id}/recover` restoring `received`/`manual` archived items to `Open` (`date_received = null`, stage recomputed, summary updated, no auto-drafting) and blocking non-archived or `cancelled` items with `409`.
+- Implement backend-driven sorting on `GET /api/items` (`sort_by`, `sort_dir`, default `archived_at desc` when `include_archived=true`, `null`s last, stable `id asc` tie-breaker, `400`/`422` on invalid params).
+- Keep `POST /api/drafts` idempotent across repeated calls (`generated_count`, `skipped_count`, `skipped_people`, `drafts`), keep `archived`/`archived_at`/`archive_reason`/`date_received` persisted, and do not add backend endpoints or tables for first-time UI hints.
+- Never send real email; never leak secrets or API keys in responses or AI chat outputs.
 
 ### Frontend Agent
-- Place the **Auto draft all** button on the Overdue page calling `POST /api/drafts`; handle loading (disable while pending), empty/all-skipped summary (`skipped_people`), and inline error states cleanly.
-- On **Mark received**, call `POST /api/items/{item_id}/received`, remove the archived item from the Overdue view immediately, refresh summary/people/drafts, and surface archived rows in the Archive view using `GET /api/items?include_archived=true`.
-- Implement first-time hints strictly on the client using `localStorage` key `chaseboard_seen_hints_v1`, bottom-right non-blocking layout, all defined event triggers, and `?reset_hints=1` reset support.
+- Place **Auto draft all** on the Overdue page calling `POST /api/drafts` with loading, skipped summary, and inline error states.
+- Replace **Skip** with **Delete draft** (`DELETE /api/drafts/{draft_id}`) behind a confirmation dialog; never allow deleting `approved` drafts silently.
+- Add **AI edit** and per-draft **AI side chat** panel (`POST /api/drafts/{draft_id}/ai-edit` and `POST /api/drafts/{draft_id}/ai-chat`) with client-managed chat history per draft, starter prompts, loading/error states, validation error display, explicit **Apply** (`PATCH /api/drafts/{draft_id}`) / **Reject** buttons, and unsaved-proposal close warning.
+- Add **Contacts** view (`GET /api/contacts`, `POST /api/contacts`, `PATCH /api/contacts/{contact_id}`) for editing Recipient email and Escalation Contact fields with Save/Cancel, validation error states, and live refresh of Flags, People, Drafts, and Summary.
+- In **Archive** view, use backend-driven sorting (`GET /api/items?include_archived=true&sort_by=...&sort_dir=...`) with clickable headers/dropdown, direction indicator, and **Recover** button (`POST /api/items/{item_id}/recover`) with confirmation, preserving current sort/search state and disabling recovery on `cancelled` items.
+- Implement first-time hints strictly on the client using `localStorage` key `chaseboard_seen_hints_v1`, bottom-right non-blocking layout, updated event triggers (including `first_delete_draft`, `first_ai_edit`, `first_ai_chat`, `first_contact_edit`, `first_recover_archived`), and `?reset_hints=1` reset support.
 - Show clear visual confirmation that approving a draft saves approval only and never sends email.

@@ -22,13 +22,18 @@ REGISTER_COLUMNS = {
     "reminders sent": "reminders_sent", "last reminder": "last_reminder",
     "priority": "priority", "blocking": "blocking", "notes": "notes",
 }
-REQUIRED_REGISTER = ["item id", "project", "item", "owed by", "date due", "status",
-                     "reminders sent", "last reminder"]
+REQUIRED_REGISTER = [
+    "item id", "project", "item", "owed by", "date due", "status",
+    "reminders sent", "last reminder",
+]
 
 CONTACT_COLUMNS = {
-    "name": "name", "organisation": "organisation", "party type": "party_type",
-    "email": "email", "escalation contact": "escalation_name",
-    "escalation email": "escalation_email",
+    "name": "name",
+    "organisation": "organisation",
+    "party type": "party_type",
+    "email": "email",
+    "escalation contact": "escalation_contact_name",
+    "escalation email": "escalation_contact_email",
 }
 
 SETTINGS_KEYS = {
