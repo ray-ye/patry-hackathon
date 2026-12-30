@@ -278,3 +278,30 @@ export function Checkbox({ checked, onChange, label, disabledReason }: {
     </span>
   );
 }
+
+/**
+ * Callback ref plus the element's height while it is position: sticky (0 when it
+ * is not, e.g. on small screens), so content below can stick just under it.
+ */
+export function useStickyHeight<T extends HTMLElement>() {
+  const [el, setEl] = useState<T | null>(null);
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    if (!el) return;
+    const measure = () => setHeight(getComputedStyle(el).position === "sticky" ? el.offsetHeight : 0);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener("resize", measure);
+    return () => { ro.disconnect(); window.removeEventListener("resize", measure); };
+  }, [el]);
+  return [setEl, height] as const;
+}
+
+/** Page toolbar that sticks under the top bar (h-14) from md up, edge to edge. */
+export const stickyToolbar =
+  "z-20 -mx-4 space-y-2 bg-canvas px-4 py-3 sm:-mx-6 sm:px-6 md:sticky md:top-14 md:border-b md:border-line lg:-mx-8 lg:px-8";
+
+/** True when a click landed on a control inside a clickable row, so the row ignores it. */
+export const fromControl = (e: { target: EventTarget }) =>
+  e.target instanceof Element && Boolean(e.target.closest("button, a, input, select, textarea, label, summary"));

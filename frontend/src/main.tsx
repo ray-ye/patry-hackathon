@@ -8,6 +8,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Shell } from "./layout/Shell";
 import { DataProvider } from "./state/data";
 import { HintsProvider } from "./state/hints";
+import { ToastProvider } from "./state/toast";
 import { ArchiveView } from "./views/ArchiveView";
 import { ContactsView } from "./views/ContactsView";
 import { DraftsView } from "./views/DraftsView";
@@ -19,6 +20,7 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
       <HintsProvider>
+        <ToastProvider>
         <DataProvider>
           <Routes>
             <Route path="/" element={<Shell />}>
@@ -33,6 +35,7 @@ createRoot(document.getElementById("root")!).render(
             </Route>
           </Routes>
         </DataProvider>
+        </ToastProvider>
       </HintsProvider>
     </BrowserRouter>
   </StrictMode>,

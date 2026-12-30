@@ -1,9 +1,9 @@
-import { ArrowRight, FileXls, UploadSimple } from "@phosphor-icons/react";
+import { ArrowRight, EnvelopeSimple, FileXls, UploadSimple } from "@phosphor-icons/react";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { DonutChart, HBarChart, type Datum } from "../components/charts";
-import { Button, InlineError, PageHeader, PageSkeleton, Panel, ScrollArea, StageBadge, focusRing, interactive } from "../components/ui";
-import { blanksLast, fmtDate, fmtNum, natCmp, OVERDUE_STAGES, plural, STAGE_LABEL, STAGE_RANK, stageColor } from "../lib/format";
+import { Button, buttonClass, InlineError, PageHeader, PageSkeleton, Panel, ScrollArea, StageBadge, focusRing, interactive } from "../components/ui";
+import { blanksLast, EMAIL_STAGES, fmtDate, fmtNum, natCmp, OVERDUE_STAGES, plural, STAGE_LABEL, STAGE_RANK, stageColor } from "../lib/format";
 import { useData } from "../state/data";
 
 
@@ -28,6 +28,63 @@ function UploadButton({ variant = "primary", label }: { variant?: "primary" | "s
       </Button>
       {error && <InlineError message={error} onDismiss={() => setError(null)} />}
     </div>
+  );
+}
+
+/**
+ * Quick draft for one person in "Who to chase first": drafts one email from all of
+ * their actionable overdue items (POST /api/drafts/batch, same as Draft selected).
+ * When they already have a draft, it links to it instead. Nothing is sent.
+ */
+function QuickDraft({ name, email, itemIds, draftId }: { name: string; email: string | null; itemIds: string[]; draftId?: string }) {
+  const { batchDraft } = useData();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (draftId) {
+    return (
+      <Link to={`/drafts?draft=${encodeURIComponent(draftId)}`} aria-label={`View the draft to ${name}`}
+        className={buttonClass("secondary", "sm")}>View draft<ArrowRight size={14} aria-hidden="true" /></Link>
+    );
+  }
+  const reason = !email ? "No email address on file" : itemIds.length === 0 ? "Only waiting items, nothing to chase yet" : undefined;
+  async function run() {
+    setBusy(true); setError(null);
+    try { await batchDraft(itemIds); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  return (
+    <span className="inline-flex flex-col items-end gap-1" title={reason}>
+      <Button size="sm" onClick={() => void run()} disabled={busy || Boolean(reason)} aria-busy={busy}
+        aria-label={reason ? `Quick draft for ${name} unavailable: ${reason}` : `Quick draft an email to ${name} for ${plural(itemIds.length, "item")}`}>
+        <EnvelopeSimple size={14} aria-hidden="true" />{busy ? "Drafting…" : "Quick draft"}
+      </Button>
+      {error && <span role="alert" className="max-w-[14rem] text-right text-xs text-danger">{error}</span>}
+    </span>
+  );
+}
+
+/**
+ * Draft all for "Who to chase first": one batch call (POST /api/drafts/batch) with the
+ * actionable items of every listed person who has an email and no draft yet. The
+ * backend groups them into one email per person. Nothing is sent.
+ */
+function DraftAll({ todo }: { todo: { name: string; actionable: string[] }[] }) {
+  const { batchDraft } = useData();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function run() {
+    setBusy(true); setError(null);
+    try { await batchDraft(todo.flatMap((p) => p.actionable)); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  return (
+    <span className="inline-flex flex-col items-end gap-1">
+      <Button variant="primary" size="sm" onClick={() => void run()} disabled={busy || todo.length === 0} aria-busy={busy}
+        title={todo.length === 0 ? "Everyone listed already has a draft" : undefined}
+        aria-label={todo.length === 0 ? "Draft all: everyone listed already has a draft" : `Draft all: one email each for ${plural(todo.length, "person", "people")}`}>
+        <EnvelopeSimple size={14} weight="bold" aria-hidden="true" />
+        {busy ? "Drafting…" : todo.length === 0 ? "All drafted" : `Draft all (${todo.length})`}
+      </Button>
+      {error && <span role="alert" className="max-w-[16rem] text-right text-xs text-danger">{error}</span>}
+    </span>
   );
 }
 
@@ -79,17 +136,25 @@ export function OverviewView() {
   const pending = drafts.filter((d) => d.status === "draft").length;
   const approved = drafts.filter((d) => d.status === "approved").length;
 
-  // Everyone who needs chasing. Urgency: highest stage, then the oldest overdue due
-  // date (the same order as "most overdue"), then name A-Z.
+  // People with at least one item at the Escalate stage. Order: the oldest overdue
+  // due date first (the same order as "most overdue"), then name A-Z.
   const chase = people
     .map((p) => {
       const mine = overdue.filter((i) => i.owed_by === p.name);
       const oldestDue = mine.map((i) => i.due_date).filter((d): d is string => Boolean(d)).sort()[0] ?? null;
-      return { ...p, count: mine.length, oldestDue };
+      const actionable = mine.filter((i) => EMAIL_STAGES.includes(i.stage)).map((i) => i.id);
+      // Prefer an unapproved draft to link to; otherwise an approved one.
+      const draft = drafts.find((d) => d.person === p.name && d.status === "draft") ?? drafts.find((d) => d.person === p.name && d.status === "approved");
+      const escalating = mine.some((i) => i.stage === "escalate");
+      return { ...p, count: mine.length, oldestDue, actionable, draftId: draft?.id, escalating };
     })
+    .filter((p) => p.escalating)
     .sort((a, b) => STAGE_RANK[a.stage] - STAGE_RANK[b.stage]
       || blanksLast(a.oldestDue, b.oldestDue, (x, y) => x.localeCompare(y))
       || natCmp(a.name, b.name));
+
+  // Draft all covers everyone listed who can get an email and has no draft yet.
+  const toDraft = chase.filter((p) => !p.draftId && p.email && p.actionable.length > 0);
 
   return (
     <div className="space-y-6">
@@ -112,7 +177,7 @@ export function OverviewView() {
         <Kpi label="Overdue items" value={overdue.length} note={`across ${plural(overduePeople, "person", "people")}`} to="/overdue" />
         <Kpi label="People to email" value={people.length}
           note={`${stageCount("escalate")} escalate, ${stageCount("reminder_2")} firm, ${stageCount("reminder_1")} friendly`} to="/drafts" />
-        <Kpi label="Drafts" value={drafts.length} note={drafts.length ? `${pending} to review, ${approved} approved` : "None yet. Use Auto draft all."} to="/drafts" />
+        <Kpi label="Drafts" value={drafts.length} note={drafts.length ? `${pending} to review, ${approved} approved` : "None yet. Select items on Overdue."} to="/drafts" />
         <Kpi label="Data flags" value={flags.length} note={`${fmtNum(summary.archived)} items archived`} to="/flags" />
       </div>
 
@@ -128,23 +193,27 @@ export function OverviewView() {
       </div>
 
       <Panel className="min-w-0">
-        <div className="flex items-baseline justify-between gap-4 px-5 pt-5">
-          <ChartHead title="Who to chase first" sub={`${plural(chase.length, "person", "people")}. Highest stage first, then the oldest due date.`} />
-          <Link to="/drafts" className={`group inline-flex shrink-0 items-center gap-1 rounded-btn px-1.5 py-0.5 text-sm font-medium text-accent hover:bg-accent-soft ${interactive} ${focusRing}`}>
-            Drafts<ArrowRight size={14} aria-hidden="true" className="transition-[translate] duration-150 motion-safe:group-hover:translate-x-0.5" />
-          </Link>
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-5 pt-5">
+          <ChartHead title="Who to chase first" sub={`${plural(chase.length, "person", "people")} with items at the Escalate stage. Oldest due date first.`} />
+          <span className="flex items-start gap-3">
+            <Link to="/drafts" className={`group mt-1 inline-flex shrink-0 items-center gap-1 rounded-btn px-1.5 py-0.5 text-sm font-medium text-accent hover:bg-accent-soft ${interactive} ${focusRing}`}>
+              Drafts<ArrowRight size={14} aria-hidden="true" className="transition-[translate] duration-150 motion-safe:group-hover:translate-x-0.5" />
+            </Link>
+            {chase.length > 0 && <DraftAll todo={toDraft} />}
+          </span>
         </div>
         {chase.length === 0 ? (
-          <p className="px-5 pb-6 text-sm text-muted">Nobody needs an email right now.</p>
+          <p className="px-5 pb-6 text-sm text-muted">Nobody has items at the Escalate stage right now.</p>
         ) : (
           <ScrollArea label={`Who to chase first, ${plural(chase.length, "person", "people")}`} maxHeight="21rem" className="rounded-b-card">
-            <table className="w-full min-w-[34rem] text-sm">
+            <table className="w-full min-w-[42rem] text-sm">
               <thead className="sticky top-0 z-10 bg-surface">
                 <tr className="text-left text-xs text-muted shadow-[inset_0_-1px_0_var(--line)]">
                   <th scope="col" className="px-5 py-2 font-medium">Person</th>
                   <th scope="col" className="px-2 py-2 font-medium">Stage</th>
                   <th scope="col" className="px-2 py-2 text-right font-medium">Overdue items</th>
-                  <th scope="col" className="px-5 py-2 text-right font-medium">Oldest due date</th>
+                  <th scope="col" className="px-2 py-2 text-right font-medium">Oldest due date</th>
+                  <th scope="col" className="px-5 py-2"><span className="sr-only">Draft</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -157,7 +226,10 @@ export function OverviewView() {
                     </td>
                     <td className="px-2 py-2"><StageBadge stage={p.stage} /></td>
                     <td className="tnum px-2 py-2 text-right">{p.count}</td>
-                    <td className="tnum whitespace-nowrap px-5 py-2 text-right text-ink-2">{fmtDate(p.oldestDue)}</td>
+                    <td className="tnum whitespace-nowrap px-2 py-2 text-right text-ink-2">{fmtDate(p.oldestDue)}</td>
+                    <td className="px-5 py-2 text-right">
+                      <QuickDraft name={p.name} email={p.email} itemIds={p.actionable} draftId={p.draftId} />
+                    </td>
                   </tr>
                 ))}
               </tbody>

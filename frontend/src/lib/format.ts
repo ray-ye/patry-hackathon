@@ -1,4 +1,4 @@
-import type { ArchiveReason, DraftSkipReason, FlagType, Stage } from "../api";
+import type { ArchiveReason, FlagType, Stage } from "../api";
 
 // Dates from the API are plain YYYY-MM-DD. Formatting them in UTC stops a
 // timezone from shifting "2026-12-07" to Dec 6.
@@ -41,11 +41,6 @@ export const FLAG_HELP: Record<FlagType, string> = {
   missing_escalation: "Escalation is due but there is nobody to copy. The draft goes out with no CC.",
   inconsistent_dates: "Due date is before the requested date. The item stays in the draft; check the date.",
   unknown_item: "A reply mentioned an item that isn't in the register.",
-};
-
-export const SKIP_LABEL: Record<DraftSkipReason, string> = {
-  missing_email: "No email address", wait_stage: "Reminded recently, waiting", no_due_date: "No due date",
-  already_drafted: "Draft already exists", already_approved: "Already approved", already_skipped: "Skipped earlier",
 };
 
 export const ARCHIVE_LABEL: Record<ArchiveReason, string> = { received: "Received", cancelled: "Cancelled", manual: "Archived" };

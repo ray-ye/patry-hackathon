@@ -94,15 +94,16 @@
   --stage-reminder_1: #2563eb; --stage-reminder_1-ink: #ffffff;
   --stage-wait: #6b7280;       --stage-wait-ink: #ffffff;
 
-  /* Project donut: 7 rich (not neon) colors, none of them a stage color, plus a
-     light neutral for "All other projects" that recedes on the white card. */
-  --chart-cat-1: #7c3aed;
-  --chart-cat-2: #ca8a04;
-  --chart-cat-3: #0d9488;
-  --chart-cat-4: #db2777;
-  --chart-cat-5: #65a30d;
-  --chart-cat-6: #0891b2;
-  --chart-cat-7: #86198f;
+  /* Project donut: the six INSTRUCTIONS.md colours, sorted warm to cool (red
+     end to blue end): orange, pink, rose, plum, purple, navy. Slot 1 goes to the
+     largest project. Plum, purple and navy are close in tone where they touch,
+     so slices keep a surface gap and every slice has a labelled legend row. */
+  --chart-cat-1: #F39F5A; /* orange */
+  --chart-cat-2: #E8BCB9; /* pink */
+  --chart-cat-3: #AE445A; /* rose */
+  --chart-cat-4: #662549; /* plum */
+  --chart-cat-5: #451952; /* purple */
+  --chart-cat-6: #1D1A39; /* navy */
   --chart-other: #c4c4cc;
 }
 
@@ -136,15 +137,15 @@
   --stage-reminder_1: #3b82f6; --stage-reminder_1-ink: #111111;
   --stage-wait: #8a8f98;       --stage-wait-ink: #111111;
 
-  /* Same donut hues, lifted for the dark surface. "Other" stays a dim grey so it
-     recedes and is never the brightest slice. */
-  --chart-cat-1: #8b5cf6;
-  --chart-cat-2: #eab308;
-  --chart-cat-3: #14b8a6;
-  --chart-cat-4: #ec4899;
-  --chart-cat-5: #84cc16;
-  --chart-cat-6: #22d3ee;
-  --chart-cat-7: #c026d3;
+  /* Same order. Rose, plum, purple and navy are lifted to lighter steps so they
+     show on the dark card and stay apart from each other (min colorblind
+     separation 9.3 between touching slices); orange and pink are unchanged. */
+  --chart-cat-1: #F39F5A; /* orange */
+  --chart-cat-2: #E8BCB9; /* pink */
+  --chart-cat-3: #d0627a; /* rose */
+  --chart-cat-4: #93406f; /* plum */
+  --chart-cat-5: #b05ab8; /* purple */
+  --chart-cat-6: #4a86ee; /* navy */
   --chart-other: #57575f;
 }
 
@@ -211,4 +212,10 @@ select { background-color: var(--surface); color: var(--ink); }
 @keyframes hint-in {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+/* Notification (toast) entrance; motion-safe only (see state/toast.tsx). */
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
 }

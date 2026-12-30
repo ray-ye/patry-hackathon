@@ -1,11 +1,11 @@
-import { CheckCircle, EnvelopeSimple, MagnifyingGlass, PencilSimple, Prohibit, Sparkle, Trash, WarningCircle, X } from "@phosphor-icons/react";
+import { CheckCircle, CheckSquare, EnvelopeSimple, MagnifyingGlass, PencilSimple, Prohibit, Sparkle, Trash, WarningCircle, X } from "@phosphor-icons/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { BatchDeleteResult, BatchDeleteSkipReason, Draft, Item, Person } from "../api";
 import { AiEditPanel } from "../components/draftAi";
 import {
   Button, buttonClass, Checkbox, ConfirmDialog, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, ScrollArea, Segmented, SelectField, SourceBadge, StageBadge,
-  StatusPill, ValidationPill, focusRing, interactive,
+  StatusPill, ValidationPill, focusRing, interactive, stickyToolbar, useStickyHeight,
 } from "../components/ui";
 import { blanksLast, EMAIL_STAGES, fmtDate, fmtNum, natCmp, plural, STAGE_LABEL, STAGE_RANK } from "../lib/format";
 import { useData } from "../state/data";
@@ -46,11 +46,12 @@ export function DraftsView() {
   const { status, error, drafts, people, items, refresh } = data;
   const [params, setParams] = useSearchParams();
   const tab = (params.get("tab") as Tab) || "review";
-  const [drafting, setDrafting] = useState(false);
-  const [draftError, setDraftError] = useState<string | null>(null);
   const dirty = useRef(false);     // unsaved manual edits
   const proposal = useRef(false);  // an AI edit proposal not yet applied or rejected
-  // Draft selection for Delete selected. Separate from the Overdue item selection.
+  // Draft selection for Delete selected, behind the Select toggle (in selection mode
+  // a click anywhere on a list item ticks it). Separate from the Overdue selection.
+  const [selecting, setSelecting] = useState(false);
+  const [toolbarRef, toolbarHeight] = useStickyHeight<HTMLDivElement>();
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [confirmBatch, setConfirmBatch] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
@@ -142,11 +143,6 @@ export function DraftsView() {
     }
   }
 
-  async function runAutoDraft() {
-    setDrafting(true); setDraftError(null);
-    try { await data.autoDraftAll(); } catch (e) { setDraftError((e as Error).message); } finally { setDrafting(false); }
-  }
-
   if (status === "loading") return <PageSkeleton />;
   if (status === "error") return <InlineError message={error ?? "Couldn't load drafts."} action={<Button size="sm" onClick={() => void refresh()}>Retry</Button>} />;
   if (status === "empty") {
@@ -172,18 +168,16 @@ export function DraftsView() {
             options={[{ value: "review", label: "Review" }, { value: "compare", label: "Friendly vs Firm" }]} />
         )}
       />
-      {draftError && <InlineError message={`Auto draft all failed: ${draftError} Try again.`} onDismiss={() => setDraftError(null)} />}
-
       {drafts.length === 0 ? (
         <EmptyState icon={<EnvelopeSimple size={28} />} title="No drafts yet"
-          body="Auto draft all writes one email per person with overdue items to chase. People with no email or only waiting items are skipped."
-          action={<Button variant="primary" onClick={() => void runAutoDraft()} disabled={drafting}>
-            <Sparkle size={16} weight="fill" aria-hidden="true" />{drafting ? "Drafting…" : "Auto draft all"}
-          </Button>} />
+          body="On the Overdue page, press Select, tick the items to chase and press Draft selected. Items for the same person share one email."
+          action={<Link to="/overdue" className={buttonClass("primary")}>Go to Overdue</Link>} />
       ) : tab === "compare" ? (
         <Compare drafts={sorted} people={people} itemById={itemById} itemSort={itemSort} params={params} setParam={setParam} dirty={dirty} proposal={proposal} confirmLeave={confirmLeave} />
       ) : (
         <div className="space-y-4">
+          {/* Filters, sorting and the selection bar stick to the top of the screen. */}
+          <div ref={toolbarRef} className={stickyToolbar}>
           <div className="flex flex-wrap items-center gap-2">
             <label className="relative flex min-w-[14rem] flex-1 items-center sm:flex-none">
               <span className="sr-only">Search drafts</span>
@@ -205,16 +199,28 @@ export function DraftsView() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <Button variant="danger" onClick={() => { setBatchError(null); setConfirmBatch(true); }} disabled={picked.size === 0 || batchDeleting}>
-              <Trash size={16} aria-hidden="true" />{picked.size > 0 ? `Delete selected (${picked.size})` : "Delete selected"}
+            <Button onClick={() => { if (selecting) setPicked(new Set()); setSelecting((v) => !v); }}
+              aria-pressed={selecting} disabled={batchDeleting} className={selecting ? "bg-surface-2" : ""}>
+              <CheckSquare size={16} weight={selecting ? "fill" : "regular"} aria-hidden="true" />{selecting ? "Cancel" : "Select"}
             </Button>
-            <p className="tnum text-sm text-ink" aria-live="polite">
-              <span className="font-medium">{picked.size} selected</span>
-              {hiddenPicked > 0 && <span className="text-muted"> ({hiddenPicked} hidden by filters)</span>}
-            </p>
-            <Button variant="ghost" size="sm" onClick={() => setPicked((prev) => new Set([...prev, ...visibleDeletable]))}
-              disabled={allVisiblePicked || visibleDeletable.length === 0 || batchDeleting}>Select all deletable</Button>
-            <Button variant="ghost" size="sm" onClick={() => setPicked(new Set())} disabled={picked.size === 0 || batchDeleting}>Clear selection</Button>
+            {selecting ? (
+              <>
+                <Button variant="danger" onClick={() => { setBatchError(null); setConfirmBatch(true); }} disabled={picked.size === 0 || batchDeleting}>
+                  <Trash size={16} aria-hidden="true" />{picked.size > 0 ? `Delete selected (${picked.size})` : "Delete selected"}
+                </Button>
+                <p className="tnum text-sm text-ink" aria-live="polite">
+                  <span className="font-medium">{picked.size} selected</span>
+                  {hiddenPicked > 0 && <span className="text-muted"> ({hiddenPicked} hidden by filters)</span>}
+                </p>
+                <Button variant="ghost" size="sm" onClick={() => setPicked((prev) => new Set([...prev, ...visibleDeletable]))}
+                  disabled={allVisiblePicked || visibleDeletable.length === 0 || batchDeleting}>Select all deletable</Button>
+                <Button variant="ghost" size="sm" onClick={() => setPicked(new Set())} disabled={picked.size === 0 || batchDeleting}>Clear selection</Button>
+                <span className="ml-auto text-xs text-muted">Click any draft to tick it. Approved drafts can't be deleted.</span>
+              </>
+            ) : (
+              <span className="text-sm text-muted">Select drafts to delete several at once.</span>
+            )}
+          </div>
           </div>
           {batchResult && <DeleteSummary {...batchResult} onDismiss={() => setBatchResult(null)} />}
           {filtered.length === 0 ? (
@@ -222,7 +228,7 @@ export function DraftsView() {
               action={<Button onClick={() => setParam({ q: null, stage: null, status: null })}>Clear filters</Button>} />
           ) : (
             <Review drafts={filtered} itemById={itemById} itemSort={itemSort} personByName={personByName} selectedId={params.get("draft")} setParam={setParam}
-              dirty={dirty} proposal={proposal} confirmLeave={confirmLeave} picked={picked} onPick={togglePick} />
+              dirty={dirty} proposal={proposal} confirmLeave={confirmLeave} selecting={selecting} picked={picked} onPick={togglePick} toolbarHeight={toolbarHeight} />
           )}
         </div>
       )}
@@ -233,7 +239,7 @@ export function DraftsView() {
         <ul className="mt-2 list-inside list-disc space-y-1">
           <li>No email is sent.</li>
           <li>The items stay overdue until marked received.</li>
-          <li><span className="font-medium text-ink">Auto draft all</span> or <span className="font-medium text-ink">Draft selected</span> can create them again.</li>
+          <li><span className="font-medium text-ink">Draft selected</span> on the Overdue page can create them again.</li>
         </ul>
       </ConfirmDialog>
     </div>
@@ -275,9 +281,10 @@ interface GuardProps {
   dirty: React.MutableRefObject<boolean>; proposal: React.MutableRefObject<boolean>; confirmLeave: () => boolean;
 }
 
-function Review({ drafts, itemById, itemSort, personByName, selectedId, setParam, dirty, proposal, picked, onPick }: {
+function Review({ drafts, itemById, itemSort, personByName, selectedId, setParam, dirty, proposal, selecting, picked, onPick, toolbarHeight }: {
   drafts: Draft[]; itemById: Map<string, Item>; itemSort: ItemSort; personByName: Map<string, Person>; selectedId: string | null;
-  setParam: (u: Record<string, string | null>) => void; picked: Set<string>; onPick: (id: string, on: boolean) => void;
+  setParam: (u: Record<string, string | null>) => void; selecting: boolean; picked: Set<string>; onPick: (id: string, on: boolean) => void;
+  toolbarHeight: number;
 } & GuardProps) {
   const selected = drafts.find((d) => d.id === selectedId) ?? drafts[0];
   // After a delete, select the next draft in the list (or the previous one at the end).
@@ -288,37 +295,54 @@ function Review({ drafts, itemById, itemSort, personByName, selectedId, setParam
   };
   return (
     <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(18rem,24rem)_1fr]">
-      <Panel className="overflow-clip lg:sticky lg:top-20">
+      {/* The list sticks just under the sticky toolbar on wide screens. */}
+      <div className="lg:sticky" style={{ top: `calc(3.5rem + ${toolbarHeight}px + 1rem)` }}>
+      <Panel className="overflow-clip">
         <h2 className="sr-only">Draft list</h2>
-        <ScrollArea label={`Draft list, ${plural(drafts.length, "draft")}, A-Z`} maxHeight="calc(100dvh - 15rem)" className="rounded-card">
+        <ScrollArea label={`Draft list, ${plural(drafts.length, "draft")}, A-Z`} maxHeight={`calc(100dvh - 3.5rem - ${toolbarHeight}px - 2rem)`} className="rounded-card">
         <ul className="divide-y divide-line">
           {drafts.map((d) => {
             const active = d.id === selected?.id;
-            return (
-              <li key={d.id} className={`flex items-start transition-[background-color,box-shadow] duration-150 ${active ? "bg-surface-2 shadow-[inset_3px_0_0_var(--ink)]" : picked.has(d.id) ? "bg-accent-soft/40" : "hover:bg-surface-2/70 hover:shadow-[inset_3px_0_0_var(--line-strong)]"}`}>
-                <span className="pl-4 pt-3.5">
-                  <Checkbox checked={picked.has(d.id)} onChange={(on) => onPick(d.id, on)} label={`Select draft for ${d.person}: ${d.subject}`}
-                    disabledReason={d.status === "approved" ? APPROVED_REASON : undefined} />
+            const approved = d.status === "approved";
+            const body = (
+              <span className="block min-w-0 flex-1">
+                <span className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate font-medium text-ink">{d.person}</span>
+                  <StatusPill status={d.status} />
                 </span>
-                <button type="button" onClick={() => setParam({ draft: d.id })} aria-current={active ? "true" : undefined}
-                  className={`block min-w-0 flex-1 cursor-pointer py-3 pl-3 pr-4 text-left ${focusRing}`}>
-                  <span className="flex items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate font-medium text-ink">{d.person}</span>
-                    <StatusPill status={d.status} />
-                  </span>
-                  <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <StageBadge stage={d.stage} />
-                    <span className="text-xs text-muted">{plural(d.item_ids.length, "item")}</span>
-                    <ValidationPill ok={d.validation.ok} count={d.validation.errors.length} />
-                    <span className="ml-auto"><SourceBadge draft={d} /></span>
-                  </span>
-                </button>
+                <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <StageBadge stage={d.stage} />
+                  <span className="text-xs text-muted">{plural(d.item_ids.length, "item")}</span>
+                  <ValidationPill ok={d.validation.ok} count={d.validation.errors.length} />
+                  <span className="ml-auto"><SourceBadge draft={d} /></span>
+                </span>
+              </span>
+            );
+            return (
+              <li key={d.id} className={`transition-[background-color,box-shadow] duration-150 ${selecting && picked.has(d.id) ? "bg-accent-soft/40" : active ? "bg-surface-2 shadow-[inset_3px_0_0_var(--ink)]" : "hover:bg-surface-2/70 hover:shadow-[inset_3px_0_0_var(--line-strong)]"}`}>
+                {selecting ? (
+                  // Selection mode: the whole item is a label for its checkbox, so a click anywhere ticks it.
+                  <label title={approved ? APPROVED_REASON : undefined}
+                    className={`flex w-full items-start gap-3 px-4 py-3 ${approved ? "cursor-not-allowed" : "cursor-pointer"}`}>
+                    <span className="pt-0.5">
+                      <Checkbox checked={picked.has(d.id)} onChange={(on) => onPick(d.id, on)} label={`Select draft for ${d.person}: ${d.subject}`}
+                        disabledReason={approved ? APPROVED_REASON : undefined} />
+                    </span>
+                    {body}
+                  </label>
+                ) : (
+                  <button type="button" onClick={() => setParam({ draft: d.id })} aria-current={active ? "true" : undefined}
+                    className={`flex w-full cursor-pointer px-4 py-3 text-left ${focusRing}`}>
+                    {body}
+                  </button>
+                )}
               </li>
             );
           })}
         </ul>
         </ScrollArea>
       </Panel>
+      </div>
       {selected && (
         <DraftDetail key={selected.id} draft={selected} itemById={itemById} itemSort={itemSort} person={personByName.get(selected.person)}
           onDirty={(v) => { dirty.current = v; }} onProposal={(v) => { proposal.current = v; }}
@@ -534,7 +558,7 @@ function DraftDetail({ draft, itemById, itemSort, person, onDirty, onProposal, o
           <li>The draft is removed from the draft list.</li>
           <li>No email is sent.</li>
           <li>The {plural(draft.item_ids.length, "item")} stay overdue until marked received.</li>
-          <li>Pressing <span className="font-medium text-ink">Auto draft all</span> later can create this draft again.</li>
+          <li><span className="font-medium text-ink">Draft selected</span> on the Overdue page can create this draft again.</li>
         </ul>
       </ConfirmDialog>
     </Panel>
