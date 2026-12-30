@@ -11,3 +11,4 @@ dist/
 *.tsbuildinfo
 images/
 INSTRUCTIONS.md
+data/
