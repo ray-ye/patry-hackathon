@@ -55,10 +55,14 @@ The project has two parts:
 
 ### Overview
 
+<a href="docs/images/overview-chase.png"><img src="docs/images/overview-chase.png" alt="Who to chase first: four people with Escalate items, oldest due date first, each with a View draft button" width="400" align="right"></a>
+
 - **Settings at a glance.** Today's date, the reminder interval and the escalation threshold, read straight from the workbook's Settings sheet.
 - **KPI cards** for overdue items, people to email, drafts, and data flags, each linking to its page.
 - **Overdue by stage** (bar chart) and **Overdue by project** (donut chart: the six largest projects plus "All other projects", with a scrollable legend and hover details).
 - **Who to chase first.** Everyone with items at the Escalate stage, oldest due date first, with a **Quick draft** per person and a **Draft all** button. Once someone has a draft, the button becomes **View draft**.
+
+<br clear="right">
 
 ### Overdue
 
@@ -102,8 +106,8 @@ The project has two parts:
 
 | Feature | What it does | Preview |
 |---|---|---|
-| **Draft writing**<br><sub>Draft selected, Quick draft, Draft all</sub> | Writes the email body from a facts JSON (person, items, projects, due dates, stage, CC, sender). The subject line is built by code, not the AI. | <a href="docs/images/drafts-compare.png"><img src="docs/images/drafts-compare.png" alt="Friendly vs Firm: a friendly reminder beside an escalation draft" width="260"></a> |
-| **AI edit**<br><sub>on any unapproved draft</sub> | Revises a draft from your instruction. You see the proposal and the validator's result before choosing to apply it. | <a href="docs/images/drafts-dark.png"><img src="docs/images/drafts-dark.png" alt="A draft open in dark mode with the AI edit button" width="260"></a> |
+| **Draft writing**<br><sub>Draft selected, Quick draft, Draft all</sub> | Writes the email body from a facts JSON (person, items, projects, due dates, stage, CC, sender). The subject line is built by code, not the AI. | <a href="docs/images/drafts-compare.png"><img src="docs/images/drafts-compare.png" alt="Friendly vs Firm: Tara's friendly reminder beside Avery's escalation, both written by Claude Haiku" width="260"></a> |
+| **AI edit**<br><sub>on any unapproved draft</sub> | Revises a draft from your instruction. You see the proposal and the validator's result before choosing to apply it. | <a href="docs/images/ai-edit.png"><img src="docs/images/ai-edit.png" alt="An AI-proposed revision from Claude Haiku with a change summary, the new subject and body, and Apply or Reject" width="260"></a> |
 
 Behind them:
 
@@ -132,6 +136,7 @@ Every page works on a phone: the sidebar collapses to icons, tables scroll sidew
   <a href="docs/images/contacts.png"><img src="docs/images/contacts.png" alt="The Contacts database" width="300"></a>
   <a href="docs/images/archive.png"><img src="docs/images/archive.png" alt="The Archive with sortable columns and Recover" width="300"></a>
   <a href="docs/images/overview-dark.png"><img src="docs/images/overview-dark.png" alt="The overview in dark mode" width="300"></a>
+  <a href="docs/images/drafts-dark.png"><img src="docs/images/drafts-dark.png" alt="Email Drafts in dark mode" width="300"></a>
 </p>
 </details>
 
@@ -154,7 +159,7 @@ Every page works on a phone: the sidebar collapses to icons, tables scroll sidew
 | **AI providers** | Google Gemini (`gemini-3.5-flash-lite`), Anthropic Claude (`claude-haiku-5-5`), OpenAI (`gpt-4.1-mini`), called over REST with no SDKs |
 | **Database** | SQLite (state snapshot, `backend/chaser.sqlite3`) |
 | **Frontend** | React 19, TypeScript, Vite 8, Tailwind CSS 4, React Router 7, Phosphor icons, Geist font |
-| **Testing** | pytest (backend), `tsc` type-check (frontend), Playwright (demo clip recording) |
+| **Testing** | pytest (backend), `tsc` type-check (frontend) |
 
 ## Architecture
 
@@ -373,17 +378,6 @@ cd frontend
 npm run build      # type-checks with tsc, then bundles
 ```
 
-### Demo clips
-
-`frontend/scripts/record-batch-delete-drafts.mjs` records a real, unfaked walkthrough of batch deleting drafts with Playwright. It moves the mouse like a person, shows a visible cursor, and captures light and dark clips at 1920×1080 and 60 fps into `demo-clips/`:
-
-```bash
-node frontend/scripts/record-batch-delete-drafts.mjs          # both themes
-node frontend/scripts/record-batch-delete-drafts.mjs dark     # one theme
-```
-
-It runs against the app on ports 5173 and 8000 and deletes two real unapproved drafts.
-
 ---
 
 ## Project Structure
@@ -413,7 +407,6 @@ It runs against the app on ports 5173 and 8000 and deletes two real unapproved d
 │   │   ├── lib/format.ts            # Labels, dates, stage colours
 │   │   ├── api.ts                   # Typed API client (mirrors CONTRACT.md)
 │   │   └── index.css                # Theme tokens (light and dark)
-│   ├── scripts/                     # Demo clip recording
 │   └── vite.config.ts               # Dev server; proxies /api to :8000
 ├── data/project-1-sample-data.xlsx  # Sample register
 ├── docs/images/                     # README screenshots
