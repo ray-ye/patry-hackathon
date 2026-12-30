@@ -69,13 +69,17 @@ def _gemini(system: str, prompt: str) -> str:
 
 def _anthropic(system: str, prompt: str) -> str:
     """Anthropic Messages API. System prompt is a top-level field; max_tokens is required.
-    No temperature: current Claude models reject it with HTTP 400."""
+    No temperature: current Claude models reject it with HTTP 400.
+    Thinking is disabled because its tokens count toward max_tokens and can cut replies off.
+    Claude Haiku 5.5 (the default) accepts that; some models, such as Opus 5.6 and
+    Sonnet 5.6, reject it with HTTP 400, so check before changing ANTHROPIC_MODEL."""
     r = httpx.post(
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"},
         json={
             "model": os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5"),
-            "max_tokens": 1024,
+            "max_tokens": 2048,
+            "thinking": {"type": "disabled"},
             "system": system,
             "messages": [{"role": "user", "content": prompt}],
         },
@@ -83,7 +87,10 @@ def _anthropic(system: str, prompt: str) -> str:
     )
     if r.status_code != 200:
         _raise_for_status("anthropic", r.status_code)
-    return "".join(b.get("text", "") for b in r.json()["content"] if b.get("type") == "text")
+    data = r.json()
+    if data.get("stop_reason") == "max_tokens":
+        raise AIUnavailable("anthropic: reply cut off at max_tokens")
+    return "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text")
 
 
 def _openai_compatible(name: str, url: str, key_env: str, model: str) -> Callable[[str, str], str]:

@@ -67,6 +67,21 @@ def test_anthropic_request_shape(env):
     assert seen["json"]["model"] == "claude-haiku-5-5"
     assert seen["json"]["system"] == "SYS" and seen["json"]["max_tokens"] > 0
     assert seen["json"]["messages"] == [{"role": "user", "content": "PROMPT"}]
+    # Thinking tokens count toward max_tokens and cut replies off, so it is disabled.
+    assert seen["json"]["thinking"] == {"type": "disabled"}
+
+
+def test_anthropic_reply_cut_off_at_max_tokens_is_a_failure(env):
+    env.setenv("ANTHROPIC_API_KEY", "k1")
+    env.setenv("AI_PROVIDERS", "anthropic")
+
+    def fake_post(url, headers, json, timeout):
+        return Resp(200, {"stop_reason": "max_tokens", "content": [{"type": "text", "text": '{"proposed_body": "Dear Om'}]})
+    env.setattr(ai.httpx, "post", fake_post)
+
+    with pytest.raises(ai.AIUnavailable) as e:
+        ai.complete("SYS", "PROMPT")
+    assert "max_tokens" in str(e.value)
 
 
 def test_openai_request_shape(env):
