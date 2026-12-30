@@ -6,9 +6,10 @@ so changing "Days between reminders" from 7 to 10 in the workbook changes behavi
 from __future__ import annotations
 
 from collections import defaultdict
+import re
 from typing import Optional
 
-from .models import AppState, Contact, Flag, Item, Person, Settings, Stage, Summary
+from .models import AppState, Contact, Flag, FlagResolveAction, FlagType, Item, Person, Settings, Stage, Summary
 
 # Higher number = firmer. Only these stages produce an email.
 STAGE_RANK: dict[str, int] = {"reminder_1": 1, "reminder_2": 2, "escalate": 3}
@@ -17,6 +18,45 @@ OVERDUE = ACTIONABLE | {"wait"}
 
 VALID_SORT_BY = {"archived_at", "due_date", "project", "owed_by", "item", "archive_reason"}
 VALID_SORT_DIR = {"asc", "desc"}
+
+FLAG_ALLOWED_ACTIONS: dict[FlagType, list[FlagResolveAction]] = {
+    "missing_email": ["set_recipient_email"],
+    "missing_escalation": ["set_escalation_contact"],
+    "missing_due_date": ["set_due_date"],
+    "inconsistent_dates": ["correct_dates", "confirm_dates"],
+    "unknown_item": [],
+}
+
+
+def person_slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-") or "unknown"
+
+
+def make_flag_id(flag_type: FlagType, *, item_id: Optional[str], person: str) -> str:
+    if flag_type == "missing_escalation":
+        return f"flag-missing_escalation-{person_slug(person)}"
+    if item_id:
+        return f"flag-{flag_type}-{item_id.strip().lower()}"
+    return f"flag-{flag_type}-{person_slug(person)}"
+
+
+def make_flag(
+    flag_type: FlagType,
+    *,
+    person: str,
+    message: str,
+    item_id: Optional[str] = None,
+) -> Flag:
+    actions = list(FLAG_ALLOWED_ACTIONS.get(flag_type, []))
+    return Flag(
+        id=make_flag_id(flag_type, item_id=item_id, person=person),
+        item_id=item_id,
+        person=person,
+        type=flag_type,
+        message=message,
+        resolvable=bool(actions),
+        allowed_actions=actions,
+    )
 
 
 def archived_timestamp(s: Settings) -> str:
@@ -66,24 +106,30 @@ def _item_flags(state: AppState, item: Item) -> list[Flag]:
     flags: list[Flag] = []
     active = not item.archived and item.stage not in ("received", "cancelled")
     if active and item.stage == "no_due_date":
-        flags.append(Flag(
+        flags.append(make_flag(
+            "missing_due_date",
             item_id=item.id,
             person=item.owed_by,
-            type="missing_due_date",
             message="Open item has no due date; no reminder sent. Ask someone to add a date.",
         ))
-    if active and item.due_date and item.date_requested and item.due_date < item.date_requested:
-        flags.append(Flag(
+    if (
+        active
+        and item.due_date
+        and item.date_requested
+        and item.due_date < item.date_requested
+        and item.id not in state.dates_confirmed
+    ):
+        flags.append(make_flag(
+            "inconsistent_dates",
             item_id=item.id,
             person=item.owed_by,
-            type="inconsistent_dates",
             message=f"Due date {item.due_date} is before requested date {item.date_requested}.",
         ))
     if active and item.stage in ACTIONABLE and not email_for(state, item.owed_by, [item]):
-        flags.append(Flag(
+        flags.append(make_flag(
+            "missing_email",
             item_id=item.id,
             person=item.owed_by,
-            type="missing_email",
             message="No email address; cannot draft reminder.",
         ))
     return flags
@@ -111,10 +157,10 @@ def build_people(state: AppState) -> list[Person]:
                 cc = [contact.escalation_contact_email]
                 cc_names = [contact.escalation_contact_name or contact.escalation_contact_email]
             else:
-                flags.append(Flag(
+                flags.append(make_flag(
+                    "missing_escalation",
                     item_id=lead.id,
                     person=name,
-                    type="missing_escalation",
                     message=(
                         "Escalation is due but Contacts has no Escalation Contact. "
                         "Draft has no CC; Project Manager should decide who to copy."
@@ -178,6 +224,11 @@ def recompute(state: AppState) -> None:
         )
     for i in state.items:
         i.flags = _item_flags(state, i)
+    seen = set(state.known_flag_ids)
+    for f in all_flags(state):
+        if f.id and f.id not in seen:
+            seen.add(f.id)
+            state.known_flag_ids.append(f.id)
 
 
 def sort_items(items: list[Item], sort_by: str, sort_dir: str) -> list[Item]:
