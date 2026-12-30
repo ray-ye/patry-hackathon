@@ -8,6 +8,7 @@ Item status enum: Open | Received | Cancelled
 Draft status enum: draft | approved (legacy deprecated: skipped)
 Draft skip reason enum: missing_email | wait_stage | no_due_date | already_drafted | already_approved | already_skipped (already_skipped legacy only)
 Batch draft skip item reason enum: missing_email | wait | no_due_date | received | cancelled | archived | not_overdue | unknown_item
+Batch delete skip draft reason enum: approved | unknown_draft
 Archive reason enum: received | cancelled | manual
 Contact source enum: excel | manual
 AI chat role enum: user | assistant
@@ -34,6 +35,7 @@ Every email is draft only. Nothing sends by itself.
 Emails must not invent facts, dates, deadlines, Recipients, Escalation Contacts/CCs, items, projects, or blocking impact.
 Auto draft all generates at most one draft per actionable Recipient with email (not one per item); repeating it never creates duplicate drafts.
 Selected-item batch drafting (`POST /api/drafts/batch`) lets Human 1 select specific overdue items and generates one draft per contact at the highest stage among that contact's selected actionable items (`escalate > reminder_2 > reminder_1`), explicitly mentioning each item's project while leaving `approved` drafts and Auto draft all behavior unchanged.
+Batch draft deletion (`POST /api/drafts/batch-delete`) lets Human 1 delete multiple unapproved drafts in one confirmed action with partial success (`approved` and unknown draft IDs are skipped, never deleting approved drafts, and deleted drafts can be regenerated later).
 Mark received archives the item (`status = "Received"`, `stage = "received"`, `archived = true`, `archive_reason = "received"`). Imported `Received` and `Cancelled` rows also start archived (`archive_reason = "received"` or `"cancelled"`), with `archived_at` anchored to Settings `today` (`<today>T00:00:00Z`). Archived items are hidden from the overdue board, actionable people, draft generation, and default `GET /api/items` (`include_archived=false`).
 Archived `received` (and `manual`) items can be recovered to `Open` via `POST /api/items/{item_id}/recover`; `cancelled` items cannot be recovered.
 Items with `inconsistent_dates` remain actionable and included in drafts alongside their flag.
@@ -611,6 +613,65 @@ Frontend UI notes for Delete draft:
 - Always show a confirmation dialog before calling `DELETE /api/drafts/{draft_id}` so Project Manager cannot delete a draft accidentally.
 - Disable action while request is pending; show inline error if blocked (e.g., `409`).
 
+## POST /api/drafts/batch-delete
+
+Powers the **Delete selected** button on the Email Drafts page after Human 1 selects one or more unapproved drafts with checkboxes and confirms deletion.
+Returns partial success instead of failing the entire request when some selected IDs are `approved` or unknown.
+
+Request:
+{
+  "draft_ids": ["draft-daniel-cho", "draft-tara-nguyen", "draft-avery-stone"]
+}
+
+Request rules:
+- `draft_ids`: required non-empty array of draft ID strings.
+- Empty `draft_ids` (`[]`) or omitted list returns `400` `{ "error": "Select at least one draft to delete." }`.
+- Duplicate IDs in `draft_ids` are deduplicated preserving first-seen order before processing.
+
+Response (`200`):
+{
+  "deleted_ids": ["draft-daniel-cho", "draft-tara-nguyen"],
+  "deleted_count": 2,
+  "skipped_count": 1,
+  "skipped_drafts": [
+    {
+      "draft_id": "draft-avery-stone",
+      "reason": "approved",
+      "message": "Approved drafts cannot be deleted."
+    }
+  ]
+}
+
+Response fields:
+- `deleted_ids`: array of draft IDs permanently deleted in this call (preserving request order).
+- `deleted_count`: integer equal to `deleted_ids.length`.
+- `skipped_count`: integer equal to `skipped_drafts.length`.
+- `skipped_drafts`: array of `{ "draft_id": string, "reason": "approved" | "unknown_draft", "message": string }`.
+
+Rules:
+- Unapproved drafts (`status: "draft"` or legacy `skipped`) are permanently deleted with the same semantics as `DELETE /api/drafts/{draft_id}` (nothing sends, underlying items remain overdue).
+- `approved` drafts are never deleted; they are skipped with `reason: "approved"` and `message: "Approved drafts cannot be deleted."`.
+- Unknown or already-deleted draft IDs are skipped with `reason: "unknown_draft"` and do not fail valid deletions.
+- If all submitted `draft_ids` are skipped, return `200` with `deleted_ids: []`, `deleted_count: 0`, and `skipped_drafts` populated.
+- Deleted drafts do not block regeneration by **Auto draft all** (`POST /api/drafts`) or **Draft selected** (`POST /api/drafts/batch`).
+- Existing single `DELETE /api/drafts/{draft_id}` behavior remains unchanged.
+
+Planned backend tests (for Backend Agent after approval):
+- Batch delete multiple unapproved drafts.
+- Approved draft skipped (`reason: "approved"`), other unapproved drafts deleted.
+- Unknown draft ID skipped (`reason: "unknown_draft"`) with partial success.
+- Duplicate `draft_ids` deduplicated preserving first-seen order.
+- Empty `draft_ids` returns `400` with `{ "error": "..." }`.
+- Deleted draft can be regenerated later by Auto draft all or selected-item batch drafting.
+
+Frontend UI notes for **Delete selected** (Email Drafts page):
+- Add a checkbox to each draft card/row; disable checkboxes on `approved` drafts with reason `"Approved drafts cannot be deleted."`.
+- Provide `"Select all deletable"`, `"Clear selection"`, selected count, and `"Delete selected"` button (disabled at 0 selected or while loading).
+- Show confirmation modal before calling `POST /api/drafts/batch-delete`: `"Delete N draft(s)? This cannot be undone."` with **Cancel** and **Delete** buttons.
+- On success: remove deleted drafts, clear deleted selections, keep skipped drafts selected, and show deleted/skipped summary with skipped reasons.
+- On error: keep selection intact and show backend `{ "error": "..." }` error.
+- Keep draft selection state separate from Overdue item selection state.
+
 ## POST /api/drafts/{draft_id}/skip (Deprecated — legacy only)
 
 Deprecated in favor of `DELETE /api/drafts/{draft_id}`. Frontend Agent must use **Delete draft** instead. Backend Agent may retain `/skip` only for temporary backwards compatibility with legacy tests; new workflows use `draft | approved` statuses only.
@@ -707,6 +768,7 @@ All error responses return `{ "error": "human-readable message" }`:
 - `400` / `422`:
   - Invalid or unreadable `.xlsx` upload, missing required sheets/columns, malformed JSON body.
   - Empty `item_ids` on `POST /api/drafts/batch` (`400` `{ "error": "Select at least one item to draft." }`).
+  - Empty `draft_ids` on `POST /api/drafts/batch-delete` (`400` `{ "error": "Select at least one draft to delete." }`).
   - Blank/invalid AI `instruction`, invalid AI chat `role`.
   - Invalid `sort_by` or `sort_dir` on `GET /api/items`.
   - Blank contact `name` or invalid email syntax on `POST /api/contacts` or `PATCH /api/contacts/{contact_id}`.
@@ -755,6 +817,7 @@ Hint event enum and required copy intent:
 - `first_mark_received`: entry archived and removed from the overdue list.
 - `first_approve_draft`: draft approved only; email is not sent.
 - `first_delete_draft`: draft deleted; items stay overdue unless marked received/archived and can be re-drafted via Auto draft all. *(Replaces legacy `first_skip_draft`.)*
+- `first_batch_delete_drafts`: multiple unapproved drafts deleted in one action; approved drafts are protected and skipped, and items remain overdue until received/archived.
 - `first_flag_seen`: missing or inconsistent data is flagged instead of guessed.
 - `first_ai_edit`: AI proposed a revision from register facts; click Apply to save or Reject to discard.
 - `first_ai_chat`: AI side chat is scoped to this draft only; apply proposals explicitly to save.
@@ -857,6 +920,7 @@ Required sample flags:
 - Selected-item batch draft with mixed valid/invalid IDs (`["OI-001", "OI-001", "OI-006", "OI-019", "OI-020", "OI-999"]`) -> dedupes `OI-001`, creates one draft for Avery Stone (`generated_count: 1`), and skips `OI-006` (`wait`), `OI-019` (`missing_email`), `OI-020` (`no_due_date`), `OI-999` (`unknown_item`) with `skipped_count: 4`.
 - Selected-item batch draft overlapping an existing `approved` draft -> leaves the `approved` draft untouched and creates a new unapproved draft for the selected items with a `generation_notes` note explaining an approved draft already exists.
 - Selected-item batch draft with empty `item_ids: []` -> returns `400` `{ "error": "..." }`.
+- Batch delete drafts (`POST /api/drafts/batch-delete`) with `["draft-daniel-cho", "draft-daniel-cho", "draft-avery-stone", "draft-missing"]` where Avery is `approved` -> dedupes Daniel Cho, deletes Daniel Cho (`deleted_count: 1`), skips Avery (`reason: "approved"`) and `draft-missing` (`reason: "unknown_draft"`, `skipped_count: 2`); subsequent `POST /api/drafts` or `POST /api/drafts/batch` can regenerate Daniel Cho's draft; empty `draft_ids: []` returns `400` `{ "error": "..." }`.
 - Delete draft -> `DELETE /api/drafts/draft-daniel-cho` removes Daniel Cho's draft while `OI-009` remains overdue; pressing Auto draft all again regenerates Daniel Cho's draft (`generated_count: 1`). Deleting an `approved` draft returns `409`; deleting an already-deleted draft returns `404`.
 - AI edit & AI side chat -> asking AI to invent a deadline (e.g., "tell them it's due Friday") returns `validation.ok: false` with errors and never modifies the stored draft unless valid text is applied via `PATCH /api/drafts/{draft_id}`. Calling `/ai-edit` or `/ai-chat` on an `approved` draft returns `409`.
 - Contacts DB edit -> adding an email for Felix Arsenault via `PATCH /api/contacts/{id}` clears his `missing_email` flag and allows Auto draft all to create his draft; adding an Escalation Contact email for Omar Haddad clears `missing_escalation` and updates his unapproved draft CC. Re-uploading Excel with default `replace_contacts=false` preserves those manual contact edits.
@@ -872,7 +936,7 @@ Required sample flags:
 ### Backend Agent
 - Persist contacts in a SQLite `contacts` table with upsert on `POST /api/import` (match by email else name+organisation; preserve `source: "manual"` unless `replace_contacts=true`) and support `GET /api/contacts`, `POST /api/contacts`, and `PATCH /api/contacts/{contact_id}` with immediate recompute of flags, people, and unapproved drafts.
 - Implement `POST /api/drafts/{draft_id}/ai-edit` and stateless `POST /api/drafts/{draft_id}/ai-chat` returning validated proposals only (never mutating stored drafts until `PATCH /api/drafts/{draft_id}`), blocking `approved` drafts (`409`), and enforcing zero invented facts/dates/CCs/items.
-- Implement `DELETE /api/drafts/{draft_id}` removing unapproved drafts (blocking `approved` drafts with `409`, unknown/deleted with `404`), leaving items overdue, and allowing Auto draft all to regenerate deleted drafts when explicitly run again.
+- Implement `DELETE /api/drafts/{draft_id}` removing unapproved drafts (blocking `approved` drafts with `409`, unknown/deleted with `404`), plus `POST /api/drafts/batch-delete` (dedupe, partial success skipping `approved` and `unknown_draft`, `400` on empty `draft_ids`), leaving items overdue and allowing Auto draft all or batch drafting to regenerate deleted drafts when explicitly run again.
 - Implement `POST /api/items/{item_id}/recover` restoring `received`/`manual` archived items to `Open` (`date_received = null`, stage recomputed, summary updated, no auto-drafting) and blocking non-archived or `cancelled` items with `409`.
 - Implement backend-driven sorting on `GET /api/items` (`sort_by`, `sort_dir`, default `archived_at desc` when `include_archived=true`, `null`s last, stable `id asc` tie-breaker, `400`/`422` on invalid params).
 - Keep `POST /api/drafts` idempotent across repeated calls (`generated_count`, `skipped_count`, `skipped_people`, `drafts`), implement `POST /api/drafts/batch` with contact grouping (email fallback name+organisation), project-aware facts/validator checks, `skipped_items` partial success, unapproved replacement vs approved preservation, and `400` on empty selection, keep `archived`/`archived_at`/`archive_reason`/`date_received` persisted, and do not add backend endpoints or tables for first-time UI hints.
@@ -881,7 +945,7 @@ Required sample flags:
 ### Frontend Agent
 - Place **Auto draft all** on the Overdue page calling `POST /api/drafts` with loading, skipped summary, and inline error states.
 - Add selected-item batch drafting on the Overdue page calling `POST /api/drafts/batch` with actionable-only checkboxes, disabled tooltips for non-actionable rows, `"Select all actionable"`, `"Clear selection"`, selected count, `"Draft selected"` button, cross-view selection persistence (By Project / By Person), `skipped_items` display, error-preserving selection, and `first_batch_draft` hint.
-- Replace **Skip** with **Delete draft** (`DELETE /api/drafts/{draft_id}`) behind a confirmation dialog; never allow deleting `approved` drafts silently.
+- Replace **Skip** with **Delete draft** (`DELETE /api/drafts/{draft_id}`) behind a confirmation dialog, and add **Delete selected** (`POST /api/drafts/batch-delete`) on Email Drafts with deletable-only checkboxes, disabled tooltip on `approved` drafts, `"Select all deletable"`, `"Clear selection"`, confirmation modal (`"Delete N draft(s)? This cannot be undone."`), partial-success summary keeping skipped drafts selected, separate selection state from Overdue, and `first_batch_delete_drafts` hint.
 - Add **AI edit** and per-draft **AI side chat** panel (`POST /api/drafts/{draft_id}/ai-edit` and `POST /api/drafts/{draft_id}/ai-chat`) with client-managed chat history per draft, starter prompts, loading/error states, validation error display, explicit **Apply** (`PATCH /api/drafts/{draft_id}`) / **Reject** buttons, and unsaved-proposal close warning.
 - Add **Contacts** view (`GET /api/contacts`, `POST /api/contacts`, `PATCH /api/contacts/{contact_id}`) for editing Recipient email and Escalation Contact fields with Save/Cancel, validation error states, and live refresh of Flags, People, Drafts, and Summary.
 - In **Archive** view, use backend-driven sorting (`GET /api/items?include_archived=true&sort_by=...&sort_dir=...`) with clickable headers/dropdown, direction indicator, and **Recover** button (`POST /api/items/{item_id}/recover`) with confirmation, preserving current sort/search state and disabling recovery on `cancelled` items.
