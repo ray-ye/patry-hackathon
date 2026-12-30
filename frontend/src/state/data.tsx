@@ -1,9 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  api, ApiError, type AutoDraftResult, type BatchDeleteResult, type BatchDraftResult, type Contact, type ContactFields, type DeleteDraftResult,
+  api, ApiError, type BatchDeleteResult, type BatchDraftResult, type Contact, type ContactFields, type DeleteDraftResult,
   type Draft, type Flag, type Item, type Person, type Settings, type Summary,
 } from "../api";
 import { useHints } from "./hints";
+import { useToast } from "./toast";
+
+const s_ = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // One shared data layer. It sits above the router, so moving between pages keeps
 // the loaded register and drafts.
@@ -22,7 +25,6 @@ interface DataState {
   flags: Flag[];
   aiMode: "live" | "stub" | null;
   providers: string[];
-  lastAutoDraft: AutoDraftResult | null;
   /** Bumps whenever server data changes, so views with their own fetch (Archive) refetch. */
   version: number;
 }
@@ -30,7 +32,6 @@ interface DataState {
 interface DataActions {
   refresh: () => Promise<void>;
   upload: (file: File) => Promise<void>;
-  autoDraftAll: () => Promise<AutoDraftResult>;
   batchDraft: (itemIds: string[]) => Promise<BatchDraftResult>;
   batchDeleteDrafts: (draftIds: string[]) => Promise<BatchDeleteResult>;
   markReceived: (id: string) => Promise<void>;
@@ -40,7 +41,6 @@ interface DataActions {
   recover: (id: string) => Promise<void>;
   createContact: (fields: Partial<ContactFields> & { name: string }) => Promise<Contact>;
   updateContact: (id: string, fields: Partial<ContactFields>) => Promise<Contact>;
-  clearAutoDraft: () => void;
 }
 
 const DataContext = createContext<(DataState & DataActions) | null>(null);
@@ -64,12 +64,13 @@ function collectFlags(items: Item[], people: Person[], extra: Flag[] = []): Flag
 
 const EMPTY: DataState = {
   status: "loading", error: null, today: null, summary: null, settings: null, items: [], people: [],
-  drafts: [], flags: [], aiMode: null, providers: [], lastAutoDraft: null, version: 0,
+  drafts: [], flags: [], aiMode: null, providers: [], version: 0,
 };
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<DataState>(EMPTY);
   const { trigger } = useHints();
+  const toast = useToast();
   const importFlags = useRef<Flag[]>([]);
 
   const refresh = useCallback(async () => {
@@ -102,43 +103,63 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const upload = useCallback(async (file: File) => {
-    const res = await api.importFile(file);
-    importFlags.current = res.flags;
-    setState((s) => ({ ...s, lastAutoDraft: null, drafts: [] }));
-    await refresh();
-    trigger("first_upload");
-  }, [refresh, trigger]);
-
-  const autoDraftAll = useCallback(async () => {
-    const res = await api.autoDraftAll();
-    setState((s) => ({ ...s, drafts: res.drafts, lastAutoDraft: res }));
-    trigger("first_auto_draft_all");
-    return res;
-  }, [trigger]);
+    const t = toast.notify({ tone: "pending", title: `Reading ${file.name}…` });
+    try {
+      const res = await api.importFile(file);
+      importFlags.current = res.flags;
+      setState((s) => ({ ...s, drafts: [] }));
+      await refresh();
+      toast.update(t, { tone: "success", title: `${file.name} loaded`, body: `${s_(res.summary.total, "item")} read. ${s_(res.flags.length, "data flag")}.` });
+      trigger("first_upload");
+    } catch (e) {
+      toast.update(t, { tone: "error", title: "Couldn't load the register", body: (e as Error).message });
+      throw e;
+    }
+  }, [refresh, trigger, toast]);
 
   // Draft selected: returned drafts replace same-id drafts or are added, then
   // everything is refetched (people, flags and other drafts can change too).
   const batchDraft = useCallback(async (itemIds: string[]) => {
-    const res = await api.batchDraft(itemIds);
-    setState((s) => {
-      const fresh = new Map(res.drafts.map((d) => [d.id, d]));
-      const kept = s.drafts.map((d) => fresh.get(d.id) ?? d);
-      const added = res.drafts.filter((d) => !s.drafts.some((x) => x.id === d.id));
-      return { ...s, drafts: [...kept, ...added], lastAutoDraft: null };
-    });
-    if (res.generated_count > 0) trigger("first_batch_draft");
-    await refresh();
-    return res;
-  }, [refresh, trigger]);
+    const t = toast.notify({ tone: "pending", title: `Drafting emails for ${s_(itemIds.length, "selected item")}…` });
+    try {
+      const res = await api.batchDraft(itemIds);
+      setState((s) => {
+        const fresh = new Map(res.drafts.map((d) => [d.id, d]));
+        const kept = s.drafts.map((d) => fresh.get(d.id) ?? d);
+        const added = res.drafts.filter((d) => !s.drafts.some((x) => x.id === d.id));
+        return { ...s, drafts: [...kept, ...added] };
+      });
+      const skipped = res.skipped_count ? ` ${s_(res.skipped_count, "item")} skipped.` : "";
+      toast.update(t, res.generated_count > 0
+        ? { tone: "success", title: `${s_(res.generated_count, "draft")} created or updated`, body: `Review them in Email Drafts. Nothing was sent.${skipped}` }
+        : { tone: "warn", title: "No drafts created", body: `All ${s_(res.skipped_count, "selected item")} were skipped. See the reasons on the page.` });
+      if (res.generated_count > 0) trigger("first_batch_draft");
+      await refresh();
+      return res;
+    } catch (e) {
+      toast.update(t, { tone: "error", title: "Couldn't draft the selected items", body: (e as Error).message });
+      throw e;
+    }
+  }, [refresh, trigger, toast]);
 
   const batchDeleteDrafts = useCallback(async (draftIds: string[]) => {
-    const res = await api.batchDeleteDrafts(draftIds);
-    const gone = new Set(res.deleted_ids);
-    setState((s) => ({ ...s, drafts: s.drafts.filter((d) => !gone.has(d.id)) }));
-    if (res.deleted_count > 0) trigger("first_batch_delete_drafts");
-    await refresh();
-    return res;
-  }, [refresh, trigger]);
+    const t = toast.notify({ tone: "pending", title: `Deleting ${s_(draftIds.length, "draft")}…` });
+    try {
+      const res = await api.batchDeleteDrafts(draftIds);
+      const gone = new Set(res.deleted_ids);
+      setState((s) => ({ ...s, drafts: s.drafts.filter((d) => !gone.has(d.id)) }));
+      const skipped = res.skipped_count ? ` ${s_(res.skipped_count, "draft")} skipped.` : "";
+      toast.update(t, res.deleted_count > 0
+        ? { tone: "success", title: `${s_(res.deleted_count, "draft")} deleted`, body: `Nothing was sent; the items stay overdue.${skipped}` }
+        : { tone: "warn", title: "No drafts deleted", body: `All ${s_(res.skipped_count, "selected draft")} were skipped.` });
+      if (res.deleted_count > 0) trigger("first_batch_delete_drafts");
+      await refresh();
+      return res;
+    } catch (e) {
+      toast.update(t, { tone: "error", title: "Couldn't delete the drafts", body: (e as Error).message });
+      throw e;
+    }
+  }, [refresh, trigger, toast]);
 
   const markReceived = useCallback(async (id: string) => {
     let removed: Item | undefined;
@@ -150,64 +171,72 @@ export function DataProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api.received(id);
       setState((s) => ({ ...s, summary: res.summary }));
+      toast.notify({ tone: "success", title: `${id} marked received`, body: "Moved to Archive." });
       trigger("first_mark_received");
       await refresh(); // people, drafts and flags change server-side
     } catch (e) {
       if (removed) setState((s) => ({ ...s, items: [...s.items, removed!] }));
       throw e;
     }
-  }, [refresh, trigger]);
+  }, [refresh, trigger, toast]);
 
   const replaceDraft = useCallback((d: Draft) => {
     setState((s) => ({ ...s, drafts: s.drafts.map((x) => (x.id === d.id ? d : x)) }));
     return d;
   }, []);
 
-  const editDraft = useCallback(async (id: string, edit: { subject: string; body: string }) =>
-    replaceDraft(await api.editDraft(id, edit)), [replaceDraft]);
+  const editDraft = useCallback(async (id: string, edit: { subject: string; body: string }) => {
+    const d = replaceDraft(await api.editDraft(id, edit));
+    toast.notify(d.validation.ok
+      ? { tone: "success", title: `Draft to ${d.person} saved`, body: "Checks re-ran and passed." }
+      : { tone: "warn", title: `Draft to ${d.person} saved with issues`, body: "Fix them before approving." });
+    return d;
+  }, [replaceDraft, toast]);
   const approve = useCallback(async (id: string) => {
     const d = replaceDraft(await api.approve(id));
+    toast.notify({ tone: "success", title: `Draft to ${d.person} approved`, body: "Saved only; the email was not sent." });
     trigger("first_approve_draft");
     return d;
-  }, [replaceDraft, trigger]);
+  }, [replaceDraft, trigger, toast]);
   const deleteDraft = useCallback(async (id: string) => {
     const res = await api.deleteDraft(id);
-    setState((s) => {
-      return { ...s, drafts: s.drafts.filter((d) => d.id !== id) };
-    });
+    setState((s) => ({ ...s, drafts: s.drafts.filter((d) => d.id !== id) }));
+    toast.notify({ tone: "success", title: `Draft to ${res.person} deleted`, body: "Nothing was sent; the items stay overdue." });
     trigger("first_delete_draft");
     return res;
-  }, [trigger]);
+  }, [trigger, toast]);
 
   // Recover never creates a draft (CONTRACT.md); refresh brings back items, people and counts.
   const recover = useCallback(async (id: string) => {
     const res = await api.recover(id);
     setState((s) => ({ ...s, summary: res.summary }));
+    toast.notify({ tone: "success", title: `${id} recovered`, body: "Back to Open. No draft was created." });
     trigger("first_recover_archived");
     await refresh();
-  }, [refresh, trigger]);
+  }, [refresh, trigger, toast]);
 
   // A contact save recomputes flags, people, CCs and unapproved drafts server-side,
   // so everything is refetched. Without a register loaded, refresh just stays empty.
   const createContact = useCallback(async (fields: Partial<ContactFields> & { name: string }) => {
     const res = await api.createContact(fields);
+    toast.notify({ tone: "success", title: `${res.contact.name} added`, body: "Saved to the contacts database." });
     trigger("first_contact_edit");
     await refresh();
     return res.contact;
-  }, [refresh, trigger]);
+  }, [refresh, trigger, toast]);
   const updateContact = useCallback(async (id: string, fields: Partial<ContactFields>) => {
     const res = await api.updateContact(id, fields);
+    toast.notify({ tone: "success", title: `${res.contact.name} saved`, body: "Flags, recipients and CCs updated." });
     trigger("first_contact_edit");
     await refresh();
     return res.contact;
-  }, [refresh, trigger]);
+  }, [refresh, trigger, toast]);
 
 
-  const clearAutoDraft = useCallback(() => setState((s) => ({ ...s, lastAutoDraft: null })), []);
 
   const value = useMemo(
-    () => ({ ...state, refresh, upload, autoDraftAll, batchDraft, batchDeleteDrafts, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, clearAutoDraft }),
-    [state, refresh, upload, autoDraftAll, batchDraft, batchDeleteDrafts, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, clearAutoDraft],
+    () => ({ ...state, refresh, upload, batchDraft, batchDeleteDrafts, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact }),
+    [state, refresh, upload, batchDraft, batchDeleteDrafts, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact],
   );
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }

@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 import { api, type AiProposal, type Draft } from "../api";
 import { useData } from "../state/data";
 import { useHints } from "../state/hints";
+import { useToast } from "../state/toast";
 import { Button, InlineError, SelectField, SourceBadge, focusRing } from "./ui";
 
 // AI edit (CONTRACT.md). It returns a proposal only: the stored
@@ -60,6 +61,7 @@ export function AiEditPanel({ draft, initialSelection, onClose, onPendingChange 
 }) {
   const { editDraft } = useData();
   const { trigger } = useHints();
+  const toast = useToast();
   const [instruction, setInstruction] = useState("");
   const [tone, setTone] = useState("");
   const [selected, setSelected] = useState(initialSelection);
@@ -76,12 +78,17 @@ export function AiEditPanel({ draft, initialSelection, onClose, onPendingChange 
     const text = instruction.trim();
     if (!text) { setBlank(true); return; }
     setBlank(false); setBusy("propose"); setError(null);
+    const t = toast.notify({ tone: "pending", title: `AI is revising the draft to ${draft.person}…` });
     try {
       const res = await api.aiEdit(draft.id, { instruction: text, tone: tone || null, selected_text: selected.trim() || null });
       setProposal(res);
+      toast.update(t, res.validation.ok
+        ? { tone: "success", title: "Revision ready to review", body: "Apply saves it; Reject discards it." }
+        : { tone: "warn", title: "Revision has issues", body: "It failed the checks, so it can't be applied." });
       trigger("first_ai_edit");
     } catch (e) {
       setError((e as Error).message);
+      toast.update(t, { tone: "error", title: "AI edit failed", body: "The draft is unchanged." });
     } finally {
       setBusy(null);
     }

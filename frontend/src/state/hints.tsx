@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 // live in localStorage; no backend. One hint at a time, bottom-right, never modal.
 
 export type HintEvent =
-  | "first_upload" | "first_auto_draft_all" | "first_batch_draft" | "first_mark_received" | "first_approve_draft"
+  | "first_upload" | "first_batch_draft" | "first_mark_received" | "first_approve_draft"
   | "first_delete_draft" | "first_batch_delete_drafts" | "first_flag_seen" | "first_ai_edit" | "first_contact_edit"
   | "first_recover_archived" | "first_reply_parse";
 
@@ -17,8 +17,6 @@ const AUTO_DISMISS_MS = 9000;
 const HINTS: Record<HintEvent, Hint> = {
   first_upload: { id: "hint-first-upload", event: "first_upload", dismiss_label: "Got it",
     title: "Register loaded", body: "Overdue items are grouped by project and by person." },
-  first_auto_draft_all: { id: "hint-first-auto-draft-all", event: "first_auto_draft_all", dismiss_label: "Got it",
-    title: "Drafts generated", body: "One draft per person who needs chasing. Review each one before approving. Nothing sends automatically." },
   first_batch_draft: { id: "hint-first-batch-draft", event: "first_batch_draft", dismiss_label: "Got it",
     title: "Drafted from your selection", body: "Selected items for the same contact share one email at the highest stage. Review before approving. Nothing sends automatically." },
   first_mark_received: { id: "hint-first-mark-received", event: "first_mark_received", dismiss_label: "Got it",
@@ -26,7 +24,7 @@ const HINTS: Record<HintEvent, Hint> = {
   first_approve_draft: { id: "hint-first-approve-draft", event: "first_approve_draft", dismiss_label: "Got it",
     title: "Draft approved", body: "Approval is saved only. The email is not sent." },
   first_delete_draft: { id: "hint-first-delete-draft", event: "first_delete_draft", dismiss_label: "Got it",
-    title: "Draft deleted", body: "The items stay overdue until marked received. Auto draft all can draft them again." },
+    title: "Draft deleted", body: "The items stay overdue until marked received. Draft selected on the Overdue page can draft them again." },
   first_batch_delete_drafts: { id: "hint-first-batch-delete-drafts", event: "first_batch_delete_drafts", dismiss_label: "Got it",
     title: "Drafts deleted", body: "Approved drafts are always protected and skipped. The items stay overdue until marked received." },
   first_flag_seen: { id: "hint-first-flag-seen", event: "first_flag_seen", dismiss_label: "Got it",
@@ -36,7 +34,7 @@ const HINTS: Record<HintEvent, Hint> = {
   first_contact_edit: { id: "hint-first-contact-edit", event: "first_contact_edit", dismiss_label: "Got it",
     title: "Contact saved", body: "Saved to the database. Flags, recipients and CCs updated automatically." },
   first_recover_archived: { id: "hint-first-recover-archived", event: "first_recover_archived", dismiss_label: "Got it",
-    title: "Item recovered", body: "It's Open again. Run Auto draft all if you want a draft for it." },
+    title: "Item recovered", body: "It's Open again. Select it on the Overdue page and press Draft selected if you want a draft." },
   // Reply Inbox is not built yet, so nothing triggers this one.
   first_reply_parse: { id: "hint-first-reply-parse", event: "first_reply_parse", dismiss_label: "Got it",
     title: "Review before applying", body: "Proposed updates from a reply need your approval before they change anything." },
@@ -54,7 +52,9 @@ function writeSeen(seen: HintEvent[]) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(seen)); } catch { /* private mode: hints just repeat */ }
 }
 
-const HintsContext = createContext<{ trigger: (e: HintEvent) => void; reset: () => void }>({ trigger: () => {}, reset: () => {} });
+// The current hint card is rendered by ToastProvider, at the bottom of the shared
+// bottom-right column, so hints and notifications never overlap.
+const HintsContext = createContext<{ trigger: (e: HintEvent) => void; reset: () => void; card: ReactNode }>({ trigger: () => {}, reset: () => {}, card: null });
 export const useHints = () => useContext(HintsContext);
 
 export function HintsProvider({ children }: { children: ReactNode }) {
@@ -81,11 +81,10 @@ export function HintsProvider({ children }: { children: ReactNode }) {
   const dismiss = useCallback(() => setQueue((q) => q.slice(1)), []);
 
   return (
-    <HintsContext.Provider value={{ trigger, reset }}>
+    <HintsContext.Provider value={{ trigger, reset, card: queue[0]
+      ? <div aria-live="polite" role="status"><HintCard key={queue[0].id} hint={queue[0]} onDismiss={dismiss} remaining={queue.length - 1} /></div>
+      : null }}>
       {children}
-      <div aria-live="polite" role="status" className="pointer-events-none fixed bottom-5 right-5 z-40 w-[min(22rem,calc(100vw-2.5rem))]">
-        {queue[0] && <HintCard key={queue[0].id} hint={queue[0]} onDismiss={dismiss} remaining={queue.length - 1} />}
-      </div>
     </HintsContext.Provider>
   );
 }

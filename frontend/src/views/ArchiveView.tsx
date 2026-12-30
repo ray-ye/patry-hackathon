@@ -70,7 +70,7 @@ export function ArchiveView() {
       await recover(id);
       setRows((r) => r?.filter((i) => i.id !== id) ?? r);
       setTarget(null);
-      setNotice(`${id} recovered to Open. No draft was created; use Auto draft all on the Overdue page if you want one.`);
+      setNotice(`${id} recovered to Open. No draft was created; select it on the Overdue page and press Draft selected if you want one.`);
     } catch (e) {
       setRecoverError((e as Error).message);
     } finally {
@@ -182,7 +182,7 @@ export function ArchiveView() {
       <ConfirmDialog open={target !== null} title={`Recover ${target?.id ?? ""}?`} confirmLabel="Recover" busyLabel="Recovering…"
         busy={recoveringId !== null} error={recoverError} onConfirm={() => void runRecover()} onCancel={() => setTarget(null)}>
         <p><span className="font-medium text-ink">{target?.item}</span> ({target?.project}) goes back to Open and returns to the Overdue page if it's past due.</p>
-        <p>No draft is created. Use Auto draft all afterwards if you want one.</p>
+        <p>No draft is created. Use Draft selected on the Overdue page afterwards if you want one.</p>
       </ConfirmDialog>
     </div>
   );

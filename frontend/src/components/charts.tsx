@@ -75,7 +75,7 @@ const C = 2 * Math.PI * R;
 const STROKE = 30;
 const STROKE_ACTIVE = 38;
 const GAP = 1.5;
-const TOP_N = 7;
+const TOP_N = 6; // the six largest projects get their own slice; the rest share "All other projects"
 const SLICE_COLORS = Array.from({ length: TOP_N }, (_, i) => `var(--chart-cat-${i + 1})`);
 const OTHER_COLOR = "var(--chart-other)";
 const OTHER_LABEL = "All other projects";

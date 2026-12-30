@@ -7,8 +7,6 @@ export type Stage =
 
 export type FlagType = "missing_email" | "missing_due_date" | "missing_escalation" | "inconsistent_dates" | "unknown_item";
 export type ArchiveReason = "received" | "cancelled" | "manual";
-export type DraftSkipReason =
-  | "missing_email" | "wait_stage" | "no_due_date" | "already_drafted" | "already_approved" | "already_skipped";
 
 export interface Flag { item_id: string | null; person: string; type: FlagType; message: string }
 
@@ -75,11 +73,6 @@ export interface Contact {
 }
 export type ContactFields = Pick<Contact, "name" | "email" | "organisation" | "party_type" | "escalation_contact_name" | "escalation_contact_email">;
 
-export interface SkippedPerson { person: string; reason: DraftSkipReason; message: string }
-
-export interface AutoDraftResult {
-  generated_count: number; skipped_count: number; skipped_people: SkippedPerson[]; drafts: Draft[];
-}
 
 /** POST /api/drafts/batch ("Draft selected" on the Overdue page). */
 export type BatchSkipReason =
@@ -141,7 +134,6 @@ export const api = {
   archive: (sortBy: ArchiveSortBy, sortDir: SortDir) =>
     call<{ items: Item[] }>(`/api/items?include_archived=true&sort_by=${sortBy}&sort_dir=${sortDir}`),
   people: () => call<{ people: Person[] }>("/api/people"),
-  autoDraftAll: () => call<AutoDraftResult>("/api/drafts", send("POST")),
   /** Not in CONTRACT.md: lists drafts without generating. Used only to restore drafts after a reload. */
   listDrafts: () => call<{ drafts: Draft[] }>("/api/drafts"),
   /** Not in CONTRACT.md: AI mode badge. Optional; failures are ignored. */

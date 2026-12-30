@@ -1,13 +1,13 @@
-import { ArrowsInSimple, ArrowsOutSimple, CaretDown, CheckCircle, EnvelopeSimple, MagnifyingGlass, Sparkle, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowsInSimple, ArrowsOutSimple, CaretDown, CheckCircle, CheckSquare, EnvelopeSimple, MagnifyingGlass, WarningCircle, X } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { BatchDraftResult, BatchSkipReason, Item, Stage } from "../api";
 import {
   Button, buttonClass, Checkbox, EmptyState, FlagBadge, InlineError, PageHeader, PageSkeleton, Panel, Segmented, SelectField,
-  StageBadge, StageSwatch, focusRing, interactive,
+  StageBadge, StageSwatch, focusRing, fromControl, interactive, stickyToolbar, useStickyHeight,
 } from "../components/ui";
 import {
-  blanksLast, EMAIL_STAGES, fmtDate, natCmp, OVERDUE_STAGES, plural, priorityRank, SKIP_LABEL, STAGE_LABEL, STAGE_RANK,
+  blanksLast, EMAIL_STAGES, fmtDate, natCmp, OVERDUE_STAGES, plural, priorityRank, STAGE_LABEL, STAGE_RANK,
 } from "../lib/format";
 import { useData } from "../state/data";
 
@@ -65,14 +65,16 @@ export function OverdueView() {
     setParams(next, { replace: true });
   };
 
-  const [drafting, setDrafting] = useState(false);
-  const [draftError, setDraftError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  // Item selection for Draft selected. It lives here, not in the URL, so it survives
-  // switching By Project / By Person; it is separate from the Drafts page selection.
+  // Item selection for Draft selected. The Select toggle turns selection mode on
+  // (checkboxes appear and a click anywhere on a row ticks it). It lives here, not
+  // in the URL, so it survives switching By Project / By Person; it is separate
+  // from the Drafts page selection.
+  const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  // The filters + selection toolbar sticks to the top; group headers stick under it.
+  const [toolbarRef, toolbarHeight] = useStickyHeight<HTMLDivElement>();
   const [batching, setBatching] = useState(false);
   const [batchError, setBatchError] = useState<string | null>(null);
   const [batchResult, setBatchResult] = useState<BatchDraftResult | null>(null);
@@ -143,11 +145,6 @@ export function OverdueView() {
     requestAnimationFrame(() => document.getElementById(headerId(key))?.scrollIntoView({ block: "nearest" }));
   }, [openParam, status, group, params, setParams]);
 
-  async function runAutoDraft() {
-    setDrafting(true); setDraftError(null); setBatchResult(null);
-    try { await data.autoDraftAll(); } catch (e) { setDraftError((e as Error).message); } finally { setDrafting(false); }
-  }
-
   async function runBatchDraft() {
     const ids = [...selected].sort(natCmp);
     if (ids.length === 0) return;
@@ -158,7 +155,11 @@ export function OverdueView() {
       const drafted = new Set(res.drafts.flatMap((d) => d.item_ids));
       setSelected((prev) => new Set([...prev].filter((id) => !drafted.has(id))));
       setBatchResult(res);
-      requestAnimationFrame(() => { resultRef.current?.scrollIntoView({ block: "nearest" }); resultRef.current?.focus({ preventScroll: true }); });
+      // Bring the summary into view only when there are skipped items to read;
+      // the notification already confirms a clean run.
+      if (res.skipped_count > 0) {
+        requestAnimationFrame(() => { resultRef.current?.scrollIntoView({ block: "nearest" }); resultRef.current?.focus({ preventScroll: true }); });
+      }
     } catch (e) {
       setBatchError((e as Error).message); // selection is kept as it was
     } finally {
@@ -167,10 +168,9 @@ export function OverdueView() {
   }
 
   async function received(id: string) {
-    setBusyId(id); setRowError(null); setNotice(null);
+    setBusyId(id); setRowError(null);
     try {
-      await data.markReceived(id);
-      setNotice(`${id} marked received and moved to Archive.`);
+      await data.markReceived(id); // the notification confirms it
     } catch (e) {
       setRowError(`${id}: ${(e as Error).message}`);
     } finally {
@@ -185,90 +185,72 @@ export function OverdueView() {
       action={<Link to="/" className={buttonClass("primary")}>Go to Overview</Link>} />;
   }
 
-  const result = data.lastAutoDraft;
-  const skippedByReason = result
-    ? Object.entries(result.skipped_people.reduce<Record<string, string[]>>((acc, s) => {
-        (acc[s.reason] ??= []).push(s.person); return acc;
-      }, {}))
-    : [];
   const unit = group === "project" ? ["project", "projects"] as const : ["person", "people"] as const;
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="Overdue"
-        description={`${plural(overdue.length, "item")} past due across ${plural(new Set(overdue.map((i) => i.owed_by)).size, "person", "people")}. Open, and due before today.`}
-        actions={
-          <Button variant="primary" onClick={() => void runAutoDraft()} disabled={drafting} aria-busy={drafting}>
-            <Sparkle size={16} weight="fill" aria-hidden="true" />{drafting ? "Drafting…" : "Auto draft all"}
-          </Button>
-        }
+        description={`${plural(overdue.length, "item")} past due across ${plural(new Set(overdue.map((i) => i.owed_by)).size, "person", "people")}. Select items to draft emails; nothing is sent.`}
       />
-
-      {draftError && <InlineError message={`Auto draft all failed: ${draftError} Try again.`} onDismiss={() => setDraftError(null)} />}
 
       {batchResult && <BatchSummary ref={resultRef} result={batchResult} onDismiss={() => setBatchResult(null)} />}
 
-      {result && (
-        <Panel as="div" className="px-4 py-3 text-sm">
-          <div className="flex items-start gap-3">
-            <CheckCircle size={18} weight="fill" className="mt-px shrink-0 text-ok" aria-hidden="true" />
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="text-ink">
-                {result.generated_count > 0
-                  ? <><span className="font-semibold">{plural(result.generated_count, "draft")} created or updated.</span> One per person, nothing sent.</>
-                  : <span className="font-semibold">No new drafts needed.</span>}
-                {" "}
-                <Link to="/drafts" className={`cursor-pointer rounded-btn font-medium text-accent underline-offset-2 hover:underline ${focusRing}`}>Review drafts</Link>
-              </p>
-              {result.skipped_count > 0 && (
-                <ul className="space-y-0.5 text-muted">
-                  {skippedByReason.map(([reason, names]) => (
-                    <li key={reason}><span className="text-ink-2">{SKIP_LABEL[reason as keyof typeof SKIP_LABEL] ?? reason}:</span> {names.join(", ")}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <button type="button" onClick={data.clearAutoDraft} aria-label="Dismiss draft summary" className={`rounded-btn p-0.5 text-muted hover:bg-surface-2 hover:text-ink ${interactive} ${focusRing}`}>
-              <X size={16} aria-hidden="true" />
-            </button>
+      {/* Filters, sorting and the selection bar stick to the top of the screen. */}
+      <div ref={toolbarRef} className={stickyToolbar}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented label="Group overdue items" value={group} onChange={(v) => setParam("group", v === "project" ? "" : v)}
+            options={[{ value: "project", label: "By Project" }, { value: "person", label: "By Person" }]} />
+          {groups.length > 0 && (
+            <Button onClick={toggleAll} aria-label={anyOpen ? "Collapse all groups" : "Expand all groups"}>
+              {anyOpen ? <ArrowsInSimple size={16} aria-hidden="true" /> : <ArrowsOutSimple size={16} aria-hidden="true" />}
+              {anyOpen ? "Collapse all" : "Expand all"}
+            </Button>
+          )}
+          <label className="relative flex min-w-[14rem] flex-1 items-center sm:flex-none">
+            <span className="sr-only">Search overdue items</span>
+            <MagnifyingGlass size={16} className="pointer-events-none absolute left-3 text-muted" aria-hidden="true" />
+            <input type="search" name="q" value={q} onChange={(e) => setParam("q", e.target.value)} autoComplete="off" spellCheck={false}
+              placeholder="Search item, person, ID…"
+              className="w-full rounded-input border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink transition-[border-color] duration-150 placeholder:text-muted hover:border-line-strong focus-visible:outline-2 focus-visible:outline-accent" />
+          </label>
+          <SelectField name="stage" label="Stage" value={stage} onChange={(v) => setParam("stage", v)}
+            options={[{ value: "", label: "All overdue" }, ...OVERDUE_STAGES.map((s) => ({ value: s, label: STAGE_LABEL[s] }))]} />
+          <SelectField name="sort" label={`Sort items within each ${unit[0]}`} value={sort}
+            onChange={(v) => setParam("sort", v === "due" ? "" : v)} options={SORTS} />
+          {filtersOn && (
+            <Button variant="ghost" size="sm" onClick={() => setParams(group === "person" ? { group } : {}, { replace: true })}>Clear filters</Button>
+          )}
+        </div>
+        {overdue.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <Button onClick={() => { if (selecting) setSelected(new Set()); setSelecting((v) => !v); setBatchError(null); }}
+              aria-pressed={selecting} disabled={batching} className={selecting ? "bg-surface-2" : ""}>
+              <CheckSquare size={16} weight={selecting ? "fill" : "regular"} aria-hidden="true" />{selecting ? "Cancel" : "Select"}
+            </Button>
+            {selecting ? (
+              <>
+                <Button variant="primary" onClick={() => void runBatchDraft()} disabled={selected.size === 0 || batching} aria-busy={batching}>
+                  <EnvelopeSimple size={16} weight="bold" aria-hidden="true" />
+                  {batching ? "Drafting selected…" : selected.size > 0 ? `Draft selected (${selected.size})` : "Draft selected"}
+                </Button>
+                <p className="tnum text-sm text-ink" aria-live="polite">
+                  <span className="font-medium">{selected.size} selected</span>
+                  {hiddenSelected > 0 && <span className="text-muted"> ({hiddenSelected} hidden by filters)</span>}
+                </p>
+                <Button variant="ghost" size="sm" onClick={() => setSelected((prev) => new Set([...prev, ...visibleSelectable]))}
+                  disabled={allVisibleSelected || visibleSelectable.length === 0 || batching}>Select all actionable</Button>
+                <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())} disabled={selected.size === 0 || batching}>Clear selection</Button>
+                <span className="ml-auto text-xs text-muted">Click any item to tick it. Same contact, one email at the highest stage.</span>
+              </>
+            ) : (
+              <span className="text-sm text-muted">Select items to draft emails for them. Nothing is sent.</span>
+            )}
           </div>
-        </Panel>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2">
-        <Segmented label="Group overdue items" value={group} onChange={(v) => setParam("group", v === "project" ? "" : v)}
-          options={[{ value: "project", label: "By Project" }, { value: "person", label: "By Person" }]} />
-        {groups.length > 0 && (
-          <Button onClick={toggleAll} aria-label={anyOpen ? "Collapse all groups" : "Expand all groups"}>
-            {anyOpen ? <ArrowsInSimple size={16} aria-hidden="true" /> : <ArrowsOutSimple size={16} aria-hidden="true" />}
-            {anyOpen ? "Collapse all" : "Expand all"}
-          </Button>
         )}
-        <label className="relative flex min-w-[14rem] flex-1 items-center sm:flex-none">
-          <span className="sr-only">Search overdue items</span>
-          <MagnifyingGlass size={16} className="pointer-events-none absolute left-3 text-muted" aria-hidden="true" />
-          <input type="search" name="q" value={q} onChange={(e) => setParam("q", e.target.value)} autoComplete="off" spellCheck={false}
-            placeholder="Search item, person, ID…"
-            className="w-full rounded-input border border-line bg-surface py-2 pl-9 pr-3 text-sm text-ink transition-[border-color] duration-150 placeholder:text-muted hover:border-line-strong focus-visible:outline-2 focus-visible:outline-accent" />
-        </label>
-        <SelectField name="stage" label="Stage" value={stage} onChange={(v) => setParam("stage", v)}
-          options={[{ value: "", label: "All overdue" }, ...OVERDUE_STAGES.map((s) => ({ value: s, label: STAGE_LABEL[s] }))]} />
-        <SelectField name="sort" label={`Sort items within each ${unit[0]}`} value={sort}
-          onChange={(v) => setParam("sort", v === "due" ? "" : v)} options={SORTS} />
-        {filtersOn && (
-          <Button variant="ghost" size="sm" onClick={() => setParams(group === "person" ? { group } : {}, { replace: true })}>Clear filters</Button>
-        )}
+        {batchError && <InlineError message={`Draft selected failed: ${batchError} Your selection is kept.`} onDismiss={() => setBatchError(null)} />}
       </div>
 
-      <div aria-live="polite" className="empty:hidden">
-        {notice && (
-          <p className="flex items-center gap-2 text-sm text-ok">
-            <CheckCircle size={16} weight="fill" aria-hidden="true" />{notice}
-            <Link to="/archive" className={`rounded-btn font-medium text-accent hover:underline ${focusRing}`}>View archive</Link>
-          </p>
-        )}
-      </div>
       {rowError && <InlineError message={rowError} onDismiss={() => setRowError(null)} />}
       {error && <InlineError message={`Couldn't refresh: ${error}`} action={<Button size="sm" onClick={() => void refresh()}>Retry</Button>} />}
 
@@ -281,7 +263,7 @@ export function OverdueView() {
           <p className="text-sm text-muted" aria-live="polite">
             <span className="font-medium text-ink">{plural(groups.length, unit[0], unit[1])}</span>, {plural(filtered.length, "item")}{filtersOn ? " match" : ""}. A-Z.
           </p>
-          {/* The groups fill the page; each header sticks just below the top bar (h-14). */}
+          {/* The groups fill the page; each header sticks just below the top bar and toolbar. */}
           <div className="space-y-3">
               {groups.map(([name, rows]) => {
                 const key = keyOf(name);
@@ -295,7 +277,7 @@ export function OverdueView() {
                 return (
                   // overflow-clip (not hidden) keeps the rounded corners without breaking the sticky header.
                   <Panel key={key} className={`overflow-clip transition-[border-color,box-shadow] duration-150 ${open ? "border-line-strong" : "hover:border-line-strong hover:shadow-lift"}`}>
-                    <h2 className="sticky top-14 z-10 bg-surface">
+                    <h2 className="sticky z-10 bg-surface" style={{ top: `calc(3.5rem + ${toolbarHeight}px)` }}>
                       <button type="button" id={headerId(key)} onClick={() => toggle(key)} aria-expanded={open} aria-controls={bodyId}
                         className={`group flex w-full cursor-pointer flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 text-left transition-[background-color] duration-150 hover:bg-surface-2 ${open ? "shadow-[inset_0_-1px_0_var(--line)]" : ""} ${focusRing}`}>
                         <span className="grid size-6 shrink-0 place-items-center rounded-btn text-muted transition-[background-color,color] duration-150 group-hover:bg-surface group-hover:text-ink">
@@ -313,7 +295,7 @@ export function OverdueView() {
                           </span>
                           {(() => {
                             const n = rows.filter((i) => selected.has(i.id)).length;
-                            return n > 0 && <span className="tnum rounded-badge bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent">{n} selected</span>;
+                            return selecting && n > 0 && <span className="tnum rounded-badge bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent">{n} selected</span>;
                           })()}
                           {group === "person" && !person && <span className="text-xs text-muted">No email yet</span>}
                           {HEADER_STAGES.includes(badge) && <StageBadge stage={badge} />}
@@ -323,31 +305,12 @@ export function OverdueView() {
                     </h2>
                     {open && (
                       <div id={bodyId} role="region" aria-label={`${name}: items`} tabIndex={0} className={`relative overflow-x-auto ${focusRing}`}>
-                        <ItemTable rows={rows} group={group} busyId={busyId} onReceived={received} selected={selected} onToggle={toggleItem} />
+                        <ItemTable rows={rows} group={group} busyId={busyId} onReceived={received} selecting={selecting} selected={selected} onToggle={toggleItem} />
                       </div>
                     )}
                   </Panel>
                 );
               })}
-          </div>
-
-          {/* Batch bar: sticks to the bottom of the screen while the list is long. */}
-          <div className="sticky bottom-3 z-20 space-y-2 pt-2">
-            {batchError && <InlineError message={`Draft selected failed: ${batchError} Your selection is kept.`} onDismiss={() => setBatchError(null)} />}
-            <Panel as="div" className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 shadow-lift">
-              <Button variant="primary" onClick={() => void runBatchDraft()} disabled={selected.size === 0 || batching || drafting} aria-busy={batching}>
-                <EnvelopeSimple size={16} weight="bold" aria-hidden="true" />
-                {batching ? "Drafting selected…" : selected.size > 0 ? `Draft selected (${selected.size})` : "Draft selected"}
-              </Button>
-              <p className="tnum text-sm text-ink" aria-live="polite">
-                <span className="font-medium">{selected.size} selected</span>
-                {hiddenSelected > 0 && <span className="text-muted"> ({hiddenSelected} hidden by filters)</span>}
-              </p>
-              <Button variant="ghost" size="sm" onClick={() => setSelected((prev) => new Set([...prev, ...visibleSelectable]))}
-                disabled={allVisibleSelected || visibleSelectable.length === 0 || batching}>Select all actionable</Button>
-              <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())} disabled={selected.size === 0 || batching}>Clear selection</Button>
-              <span className="ml-auto text-xs text-muted">Same contact, one email at the highest stage. Nothing is sent.</span>
-            </Panel>
           </div>
         </div>
       )}
@@ -413,16 +376,16 @@ function BatchSummary({ result, onDismiss, ref }: { result: BatchDraftResult; on
 const slug = (s: string) => s.replace(/\W+/g, "-");
 const headerId = (key: string) => `group-header-${slug(key)}`;
 
-function ItemTable({ rows, group, busyId, onReceived, selected, onToggle }: {
+function ItemTable({ rows, group, busyId, onReceived, selecting, selected, onToggle }: {
   rows: readonly Item[]; group: Group; busyId: string | null; onReceived: (id: string) => void;
-  selected: Set<string>; onToggle: (id: string, on: boolean) => void;
+  selecting: boolean; selected: Set<string>; onToggle: (id: string, on: boolean) => void;
 }) {
   return (
     <table className="w-full min-w-[880px] text-sm">
       <thead className="bg-surface-2 text-left text-xs text-muted">
         <tr>
-          <th scope="col" className="w-10 py-2 pl-4 pr-0"><span className="sr-only">Select</span></th>
-          <th scope="col" className="w-20 px-2 py-2 font-medium">ID</th>
+          {selecting && <th scope="col" className="w-10 py-2 pl-4 pr-0"><span className="sr-only">Select</span></th>}
+          <th scope="col" className={`w-20 py-2 font-medium ${selecting ? "px-2" : "px-4"}`}>ID</th>
           <th scope="col" className="px-2 py-2 font-medium">Item</th>
           <th scope="col" className="px-2 py-2 font-medium">{group === "project" ? "Owed by" : "Project"}</th>
           <th scope="col" className="px-2 py-2 font-medium">Due date</th>
@@ -435,12 +398,18 @@ function ItemTable({ rows, group, busyId, onReceived, selected, onToggle }: {
       <tbody className="divide-y divide-line">
         {/* Index in the key: a register with a duplicate Item ID must still render every row. */}
         {rows.map((i, n) => (
-          <tr key={`${i.id}-${n}`} className={`align-top transition-[background-color] duration-150 ${selected.has(i.id) ? "bg-accent-soft/40" : "hover:bg-surface-2/60"}`}>
-            <td className="py-3 pl-4 pr-0">
-              <Checkbox checked={selected.has(i.id)} onChange={(on) => onToggle(i.id, on)}
-                label={`Select ${i.id}: ${i.item} — ${i.project}`} disabledReason={selectable(i) ? undefined : notSelectableReason(i)} />
-            </td>
-            <td className="px-2 py-3 font-mono text-xs text-muted" translate="no">{i.id}</td>
+          // In selection mode the whole row is clickable (mouse convenience); the
+          // checkbox stays the keyboard and screen-reader control.
+          <tr key={`${i.id}-${n}`}
+            onClick={selecting && selectable(i) ? (e) => { if (!fromControl(e)) onToggle(i.id, !selected.has(i.id)); } : undefined}
+            className={`align-top transition-[background-color] duration-150 ${selecting && selected.has(i.id) ? "bg-accent-soft/40" : "hover:bg-surface-2/60"} ${selecting && selectable(i) ? "cursor-pointer" : ""}`}>
+            {selecting && (
+              <td className="py-3 pl-4 pr-0">
+                <Checkbox checked={selected.has(i.id)} onChange={(on) => onToggle(i.id, on)}
+                  label={`Select ${i.id}: ${i.item} — ${i.project}`} disabledReason={selectable(i) ? undefined : notSelectableReason(i)} />
+              </td>
+            )}
+            <td className={`py-3 font-mono text-xs text-muted ${selecting ? "px-2" : "px-4"}`} translate="no">{i.id}</td>
             <td className="max-w-[26rem] px-2 py-3">
               <p className="break-words font-medium text-ink">{i.item}</p>
               {i.blocking && <p className="mt-0.5 text-xs text-muted">Blocking: {i.blocking}</p>}
