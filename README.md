@@ -117,16 +117,6 @@ Behind them:
 - **Provider chain.** Gemini, Claude (Haiku) and OpenAI, tried in the order set by `AI_PROVIDERS`. Only providers with a key are used, requests are queued, and temporary `429`/`503` errors are retried. Each draft shows which provider wrote it.
 - **Stub mode.** No key, or `AI_MODE=stub`, means template drafts clearly marked "STUB, not AI".
 
-### On your phone
-
-Every page works on a phone: the sidebar collapses to icons, tables scroll sideways, and the layout stacks.
-
-<p align="center">
-  <a href="docs/images/mobile-overview.png"><img src="docs/images/mobile-overview.png" alt="The overview on a phone" width="170"></a>
-  <a href="docs/images/mobile-overdue.png"><img src="docs/images/mobile-overdue.png" alt="The Overdue page on a phone" width="170"></a>
-  <a href="docs/images/mobile-drafts.png"><img src="docs/images/mobile-drafts.png" alt="Email Drafts on a phone" width="170"></a>
-</p>
-
 <details>
 <summary><b>More screens</b>: Overdue by project, Flags, Contacts, Archive and dark mode</summary>
 <br>
@@ -163,24 +153,25 @@ Every page works on a phone: the sidebar collapses to icons, tables scroll sidew
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    U[Browser] -->|HTTP| FE[React SPA<br/>Vite :5173]
-    FE -->|/api proxy| API[FastAPI<br/>:8000]
-    API --> IMP[Excel import<br/>excel_import.py]
-    API --> RUL[Rules engine<br/>rules.py]
-    API --> FLG[Flag resolution<br/>flags.py]
-    API --> DRF[Draft builder<br/>drafts.py]
-    DRF --> VAL[Validator<br/>validator.py]
-    DRF --> AI[AI chain<br/>ai.py]
-    AI -->|REST| LLM[Gemini / Claude / OpenAI]
-    API --> ST[Store<br/>store.py]
-    ST --> DB[(SQLite)]
-```
+### System
+
+<p align="center">
+  <a href="docs/images/system-architecture.svg"><img src="docs/images/system-architecture.svg" alt="System architecture: Excel upload goes to the FastAPI parser and SQLite, the rules engine decides stages and CC, grouping and flags feed the React board, facts JSON goes to the AI layer, the validator checks every draft, and the project manager approves; nothing sends" width="760"></a>
+</p>
 
 Vite serves the frontend and proxies `/api` to the backend on port 8000, so there is no CORS setup.
 
-**Stage rules** (`compute_stage` in `rules.py`), for each item:
+### Stage decision flow
+
+<p align="center">
+  <a href="docs/images/stage-decision-flow.svg"><img src="docs/images/stage-decision-flow.svg" alt="Stage decision flow: received or cancelled items are archived, missing due dates are flagged, items due today or later are not overdue, then the number of reminders sent and the time since the last one decide Reminder 1, Reminder 2, Wait or Escalate, and escalations CC the escalation contact or flag a missing one" width="760"></a>
+</p>
+
+This is `compute_stage` in `rules.py`: plain code, no AI. The reminder interval (7 days) and the escalation threshold (2 reminders) come from the Settings sheet's "Days between reminders" and "Reminders before escalation", so changing them in Excel and re-uploading changes every stage.
+
+<details>
+<summary><b>The same rules as a table</b></summary>
+<br>
 
 | Condition | Stage |
 |---|---|
@@ -191,8 +182,13 @@ Vite serves the frontend and proxies `/api` to the backend on port 8000, so ther
 | Reminded less than *interval* days ago | `wait` |
 | Reminders sent ≥ *escalation threshold* | `escalate`: escalation, CC the escalation contact |
 | Otherwise | `reminder_2`: firm reminder |
+</details>
 
-*Interval* and *escalation threshold* are the Settings sheet's "Days between reminders" and "Reminders before escalation".
+### User workflow
+
+<p align="center">
+  <a href="docs/images/user-workflow.svg"><img src="docs/images/user-workflow.svg" alt="User workflow: upload Excel, review summary counts and the overdue board, select items, generate drafts, review the combined draft per contact and friendly versus firm tone, resolve flags, approve or delete drafts, mark items received, and archive or recover them" width="760"></a>
+</p>
 
 **Draft flow.** `drafts.py` groups a person's actionable items (one email per contact, at their highest stage, sent from the requester of the highest-stage item) into a facts JSON. The AI chain writes the body, the validator checks it, a failure gets one retry with the errors, and a second failure falls back to the template. Approved drafts are never overwritten; drafting again only replaces unapproved ones.
 
