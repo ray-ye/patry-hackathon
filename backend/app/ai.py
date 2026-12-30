@@ -47,7 +47,7 @@ def _anthropic(system: str, prompt: str) -> str:
         json={
             "model": os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5"),
             "max_tokens": 1024,
-            "temperature": 0.3,
+            # No temperature: current Claude models reject it with HTTP 400.
             "system": system,
             "messages": [{"role": "user", "content": prompt}],
         },
