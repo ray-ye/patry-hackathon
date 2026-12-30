@@ -1,7 +1,7 @@
-"""Deterministic rules: stage, overdue days, flags, grouping, CC. No AI in this file.
+"""Deterministic rules: stage, overdue days, archive state, sorting, flags, grouping, CC.
 
-All thresholds come from Settings (the Excel Settings sheet), so changing
-"Days between reminders" from 7 to 10 in the workbook changes behaviour everywhere.
+No AI in this file. All thresholds come from Settings (the Excel Settings sheet),
+so changing "Days between reminders" from 7 to 10 in the workbook changes behaviour everywhere.
 """
 from __future__ import annotations
 
@@ -14,6 +14,14 @@ from .models import AppState, Contact, Flag, Item, Person, Settings, Stage, Summ
 STAGE_RANK: dict[str, int] = {"reminder_1": 1, "reminder_2": 2, "escalate": 3}
 ACTIONABLE = set(STAGE_RANK)
 OVERDUE = ACTIONABLE | {"wait"}
+
+VALID_SORT_BY = {"archived_at", "due_date", "project", "owed_by", "item", "archive_reason"}
+VALID_SORT_DIR = {"asc", "desc"}
+
+
+def archived_timestamp(s: Settings) -> str:
+    """Deterministic ISO-8601 UTC timestamp anchored to Settings today."""
+    return f"{s.today.isoformat()}T00:00:00Z"
 
 
 def compute_stage(item: Item, s: Settings) -> Stage:
@@ -36,84 +44,98 @@ def compute_stage(item: Item, s: Settings) -> Stage:
 
 
 def contact_for(state: AppState, name: str) -> Optional[Contact]:
-    return next((c for c in state.contacts if c.name == name), None)
+    target = name.strip().lower()
+    return next((c for c in state.contacts if c.name.strip().lower() == target), None)
 
 
 def email_for(state: AppState, name: str, items: list[Item]) -> Optional[str]:
-    """Register email first, then Contacts, then a PM-entered override. Never guessed."""
+    """Manual SQLite Contact edits take precedence; otherwise Contacts / Register email. Never guessed."""
+    c = contact_for(state, name)
+    if c is not None:
+        if c.source == "manual":
+            return c.email
+        if c.email:
+            return c.email
     for i in items:
         if i.email:
             return i.email
-    c = contact_for(state, name)
-    if c and c.email:
-        return c.email
     return state.email_overrides.get(name)
 
 
-def needs_date_confirmation(state: AppState, item: Item) -> bool:
-    return any(f.type == "inconsistent_dates" for f in item.flags) and item.id not in state.dates_confirmed
-
-
 def _item_flags(state: AppState, item: Item) -> list[Flag]:
-    flags = []
-    open_ = item.stage not in ("received", "cancelled")
-    if item.stage == "no_due_date":
-        flags.append(Flag(item_id=item.id, person=item.owed_by, type="missing_due_date",
-                          message="Open item has no due date; no reminder sent. Ask someone to add a date."))
-    if item.due_date and item.date_requested and item.due_date < item.date_requested and open_:
-        msg = (f"Due date {item.due_date} is before requested date {item.date_requested}. "
-               "Held out of the draft until the PM confirms the date.")
-        if item.id in state.dates_confirmed:
-            msg = f"Due date {item.due_date} is before requested date {item.date_requested}. PM confirmed the date."
-        flags.append(Flag(item_id=item.id, person=item.owed_by, type="inconsistent_dates", message=msg))
-    if item.stage in ACTIONABLE and not email_for(state, item.owed_by, [item]):
-        flags.append(Flag(item_id=item.id, person=item.owed_by, type="missing_email",
-                          message="No email address; add one before this reminder can be approved."))
+    flags: list[Flag] = []
+    active = not item.archived and item.stage not in ("received", "cancelled")
+    if active and item.stage == "no_due_date":
+        flags.append(Flag(
+            item_id=item.id,
+            person=item.owed_by,
+            type="missing_due_date",
+            message="Open item has no due date; no reminder sent. Ask someone to add a date.",
+        ))
+    if active and item.due_date and item.date_requested and item.due_date < item.date_requested:
+        flags.append(Flag(
+            item_id=item.id,
+            person=item.owed_by,
+            type="inconsistent_dates",
+            message=f"Due date {item.due_date} is before requested date {item.date_requested}.",
+        ))
+    if active and item.stage in ACTIONABLE and not email_for(state, item.owed_by, [item]):
+        flags.append(Flag(
+            item_id=item.id,
+            person=item.owed_by,
+            type="missing_email",
+            message="No email address; cannot draft reminder.",
+        ))
     return flags
 
 
 def build_people(state: AppState) -> list[Person]:
-    """One entry per person with actionable items, at the highest stage among them."""
-    s = state.settings
+    """One entry per Recipient with active actionable items, at the highest stage among them."""
     by_person: dict[str, list[Item]] = defaultdict(list)
     for i in state.items:
-        if i.stage in ACTIONABLE:
+        if not i.archived and i.stage in ACTIONABLE:
             by_person[i.owed_by].append(i)
 
-    people = []
+    people: list[Person] = []
     for name, items in by_person.items():
         # Highest stage first, then most overdue: the first item decides stage and sender.
         items.sort(key=lambda i: (-STAGE_RANK[i.stage], -(i.days_overdue or 0), i.id))
-        draft_items = [i for i in items if not needs_date_confirmation(state, i)]
-        lead = draft_items[0] if draft_items else items[0]
+        lead = items[0]
         stage = lead.stage
         contact = contact_for(state, name)
         flags = [f for i in items for f in i.flags]
 
         cc, cc_names = [], []
         if stage == "escalate":
-            if contact and contact.escalation_email:
-                cc, cc_names = [contact.escalation_email], [contact.escalation_name or contact.escalation_email]
+            if contact and contact.escalation_contact_email:
+                cc = [contact.escalation_contact_email]
+                cc_names = [contact.escalation_contact_name or contact.escalation_contact_email]
             else:
-                flags.append(Flag(item_id=lead.id, person=name, type="missing_escalation",
-                                  message="Escalation is due but Contacts has no escalation contact. "
-                                          "Draft has no CC; PM should decide who to copy."))
+                flags.append(Flag(
+                    item_id=lead.id,
+                    person=name,
+                    type="missing_escalation",
+                    message=(
+                        "Escalation is due but Contacts has no Escalation Contact. "
+                        "Draft has no CC; Project Manager should decide who to copy."
+                    ),
+                ))
 
-        requesters = sorted({i.requested_by for i in draft_items if i.requested_by})
-        if len(requesters) > 1:
-            flags.append(Flag(item_id=None, person=name, type="mixed_requesters",
-                              message=f"Items were requested by {', '.join(requesters)}. Email is from "
-                                      f"{lead.requested_by} (highest-stage item) and names each requester."))
-
-        first = items[0]
+        item_ids = [i.id for i in items]
         people.append(Person(
             name=name,
             email=email_for(state, name, items),
-            organisation=first.organisation or (contact.organisation if contact else None),
-            party_type=first.party_type or (contact.party_type if contact else None),
-            stage=stage, cc=cc, cc_names=cc_names,
-            item_ids=[i.id for i in items],
-            draft_item_ids=[i.id for i in draft_items],
+            organisation=(contact.organisation if contact and contact.source == "manual" else None)
+            or lead.organisation
+            or (contact.organisation if contact else None),
+            party_type=(contact.party_type if contact and contact.source == "manual" else None)
+            or lead.party_type
+            or (contact.party_type if contact else None),
+            stage=stage,
+            cc=cc,
+            cc_names=cc_names,
+            item_ids=item_ids,
+            draft_item_ids=list(item_ids),
             from_name=lead.requested_by,
             flags=flags,
         ))
@@ -122,21 +144,61 @@ def build_people(state: AppState) -> list[Person]:
 
 
 def recompute(state: AppState) -> None:
-    """Recompute every derived field. Call after import and after every change."""
+    """Recompute derived fields (stage, overdue days, archive defaults, contact overrides, flags)."""
     s = state.settings
     if s is None:
         return
+    stamp = archived_timestamp(s)
     for i in state.items:
+        contact = contact_for(state, i.owed_by)
+        if contact is not None and contact.source == "manual":
+            i.email = contact.email
+            if contact.organisation is not None:
+                i.organisation = contact.organisation
+            if contact.party_type is not None:
+                i.party_type = contact.party_type
+
         i.stage = compute_stage(i, s)
-        i.days_overdue = (s.today - i.due_date).days if i.stage in OVERDUE and i.due_date else None
+        if i.stage == "received":
+            i.archived = True
+            i.archive_reason = i.archive_reason or "received"
+            i.archived_at = i.archived_at or stamp
+        elif i.stage == "cancelled":
+            i.archived = True
+            i.archive_reason = i.archive_reason or "cancelled"
+            i.archived_at = i.archived_at or stamp
+        elif i.archived:
+            i.archive_reason = i.archive_reason or "manual"
+            i.archived_at = i.archived_at or stamp
+
+        i.days_overdue = (
+            (s.today - i.due_date).days
+            if (not i.archived and i.stage in OVERDUE and i.due_date)
+            else None
+        )
     for i in state.items:
         i.flags = _item_flags(state, i)
+
+
+def sort_items(items: list[Item], sort_by: str, sort_dir: str) -> list[Item]:
+    """Backend-driven deterministic sort: nulls always last, stable id asc tie-breaker."""
+    non_null = [i for i in items if getattr(i, sort_by) is not None]
+    nulls = [i for i in items if getattr(i, sort_by) is None]
+
+    def _key(item: Item):
+        val = getattr(item, sort_by)
+        return val.lower() if isinstance(val, str) else val
+
+    non_null.sort(key=lambda i: i.id)
+    non_null.sort(key=_key, reverse=(sort_dir == "desc"))
+    nulls.sort(key=lambda i: i.id)
+    return non_null + nulls
 
 
 def all_flags(state: AppState) -> list[Flag]:
     flags = [f for i in state.items for f in i.flags]
     for p in build_people(state):
-        flags += [f for f in p.flags if f.type in ("missing_escalation", "mixed_requesters")]
+        flags += [f for f in p.flags if f.type == "missing_escalation"]
     return flags
 
 
@@ -144,4 +206,6 @@ def summarize(state: AppState) -> Summary:
     out = Summary(total=len(state.items))
     for i in state.items:
         setattr(out, i.stage, getattr(out, i.stage) + 1)
+        if i.archived:
+            out.archived += 1
     return out

@@ -163,9 +163,12 @@ def test_apply_replies_only_applies_approved_proposals_and_updates_board(importe
     expected_summary = dict(EXPECTED_SAMPLE_SUMMARY)
     expected_summary["reminder_2"] -= 1  # 7 -> 6
     expected_summary["received"] += 1  # 7 -> 8
+    expected_summary["archived"] += 1  # 8 -> 9
     assert applied["summary"] == expected_summary
 
-    items_by_id = {i["id"]: i for i in client.get("/api/items").json()["items"]}
+    items_by_id = {
+        i["id"]: i for i in client.get("/api/items", params={"include_archived": "true"}).json()["items"]
+    }
     # Approved proposal applied
     assert items_by_id["OI-002"]["status"] == "Received"
     assert items_by_id["OI-002"]["stage"] == "received"

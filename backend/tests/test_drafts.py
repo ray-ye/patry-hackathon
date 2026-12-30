@@ -180,8 +180,8 @@ def test_reminder_2_drafts_ask_for_delivery_date(imported_sample) -> None:
 
     delivery_date_re = re.compile(
         r"(delivery\s+date|expected\s+date|target\s+date|when\s+we\s+can\s+expect|"
-        r"when\s+you\s+(?:can|will|expect)|confirm\s+(?:a\s+)?(?:date|when|delivery)|"
-        r"date\s+(?:you|we)\s+can\s+expect|eta|timeline|provide\s+a\s+date)",
+        r"when\s+(?:do\s+)?you\s+(?:can|will|expect)|confirm\s+(?:a\s+|the\s+)?(?:date|when|delivery)|"
+        r"date\s+(?:you|we)\s+(?:can\s+)?expect|eta|timeline|provide\s+a\s+date)",
         re.IGNORECASE,
     )
 

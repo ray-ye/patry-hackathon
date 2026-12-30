@@ -41,11 +41,15 @@ def test_core_read_endpoints_match_contract_shapes(imported_sample) -> None:
     assert_summary_shape(summary_data["summary"])
     assert summary_data["summary"] == EXPECTED_SAMPLE_SUMMARY
 
-    # GET /api/items shape
+    # GET /api/items shape (default excludes 8 imported Received/Cancelled archived items)
     items_resp = client.get("/api/items")
     assert items_resp.status_code == 200, items_resp.text
     items_data = items_resp.json()
-    assert isinstance(items_data.get("items"), list) and len(items_data["items"]) == 42
+    assert isinstance(items_data.get("items"), list) and len(items_data["items"]) == 34
+
+    all_items_resp = client.get("/api/items", params={"include_archived": "true"})
+    assert all_items_resp.status_code == 200, all_items_resp.text
+    assert len(all_items_resp.json()["items"]) == 42
 
     # GET /api/people shape
     people_resp = client.get("/api/people")
@@ -124,11 +128,16 @@ def test_mark_avery_oi002_received_updates_summary_people_and_drafts(imported_sa
     assert data["item"]["id"] == "OI-002"
     assert data["item"]["status"] == "Received"
     assert data["item"]["stage"] == "received"
+    assert data["item"]["archived"] is True
+    assert data["item"]["archive_reason"] == "received"
+    assert data["item"]["date_received"] == EXPECTED_SAMPLE_TODAY
+    assert data["item"]["archived_at"] == f"{EXPECTED_SAMPLE_TODAY}T00:00:00Z"
 
     # OI-002 was reminder_2 (1 reminder sent on 2026-12-17, 12 days ago).
     expected_summary = dict(EXPECTED_SAMPLE_SUMMARY)
     expected_summary["reminder_2"] -= 1  # 7 -> 6
     expected_summary["received"] += 1  # 7 -> 8
+    expected_summary["archived"] += 1  # 8 -> 9
     assert_summary_shape(data["summary"])
     assert data["summary"] == expected_summary
 
@@ -136,11 +145,19 @@ def test_mark_avery_oi002_received_updates_summary_people_and_drafts(imported_sa
     summary_after = client.get("/api/summary").json()["summary"]
     assert summary_after == expected_summary
 
-    # GET /api/items shows OI-002 received and not overdue
-    items_by_id = {i["id"]: i for i in client.get("/api/items").json()["items"]}
+    # Default GET /api/items excludes archived OI-002; include_archived=true shows it archived
+    active_ids = {i["id"] for i in client.get("/api/items").json()["items"]}
+    assert "OI-002" not in active_ids
+    assert len(active_ids) == 33
+
+    items_by_id = {
+        i["id"]: i for i in client.get("/api/items", params={"include_archived": "true"}).json()["items"]
+    }
     assert items_by_id["OI-002"]["status"] == "Received"
     assert items_by_id["OI-002"]["stage"] == "received"
     assert items_by_id["OI-002"]["days_overdue"] is None
+    assert items_by_id["OI-002"]["archived"] is True
+    assert items_by_id["OI-002"]["archive_reason"] == "received"
 
     # GET /api/people shows Avery without OI-002, still escalate due to OI-001
     people_by_name = {p["name"]: p for p in client.get("/api/people").json()["people"]}

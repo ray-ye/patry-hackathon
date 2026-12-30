@@ -72,7 +72,7 @@ def test_sample_counts(client):
     r = client.get("/api/summary").json()
     assert r["today"] == "2026-12-29"
     assert r["summary"] == {"total": 42, "reminder_1": 9, "reminder_2": 7, "escalate": 4, "wait": 4,
-                            "no_due_date": 1, "received": 7, "cancelled": 1, "not_overdue": 9}
+                            "no_due_date": 1, "received": 7, "cancelled": 1, "not_overdue": 9, "archived": 8}
 
 
 def test_overdue_people_and_draft_mix(client):
@@ -80,10 +80,12 @@ def test_overdue_people_and_draft_mix(client):
     overdue = [i for i in items if i["stage"] in ("reminder_1", "reminder_2", "escalate", "wait")]
     assert len(overdue) == 24
     assert len({i["owed_by"] for i in overdue}) == 17
-    drafts = client.post("/api/drafts").json()["drafts"]
-    assert len(drafts) == 14
+    res = client.post("/api/drafts").json()
+    drafts = res["drafts"]
+    assert res["generated_count"] == 13
+    assert len(drafts) == 13
     stages = [d["stage"] for d in drafts]
-    assert (stages.count("escalate"), stages.count("reminder_2"), stages.count("reminder_1")) == (4, 6, 4)
+    assert (stages.count("escalate"), stages.count("reminder_2"), stages.count("reminder_1")) == (4, 6, 3)
     for d in drafts:
         assert d["source"] == "stub"
 
@@ -97,8 +99,6 @@ def test_avery_mixed_stage_escalation(client):
     assert "Reid Calloway" in d["body"] and "Site plan resubmission" in d["body"]
     assert "OI-042" not in d["body"]  # received item
     assert d["validation"]["ok"], d["validation"]
-    flags = client.get("/api/flags").json()["flags"]
-    assert any(f["person"] == "Avery Stone" and f["type"] == "mixed_requesters" for f in flags)
 
 
 @pytest.mark.parametrize("name", ["Omar Haddad", "Wesley Tan"])
@@ -110,27 +110,24 @@ def test_missing_escalation(client, name):
     assert any(f["person"] == name and f["type"] == "missing_escalation" for f in flags)
 
 
-def test_felix_missing_email_blocks_approval(client):
+def test_felix_missing_email_skipped_no_draft(client):
     flags = client.get("/api/flags").json()["flags"]
     assert {"OI-019": "missing_email", "OI-020": "missing_due_date"}.items() <= \
         {f["item_id"]: f["type"] for f in flags if f["person"] == "Felix Arsenault"}.items()
-    d = by_person(client.post("/api/drafts").json()["drafts"])["Felix Arsenault"]
-    assert d["to"] is None and d["item_ids"] == ["OI-019"]
-    assert not d["validation"]["ok"]
-    r = client.post(f"/api/drafts/{d['id']}/approve")
-    assert r.status_code == 409 and "recipient" in r.json()["error"]
-    d = client.patch(f"/api/drafts/{d['id']}", json={"to": "felix@merrowby.example"}).json()
-    assert d["validation"]["ok"], d["validation"]
-    assert client.post(f"/api/drafts/{d['id']}/approve").json()["status"] == "approved"
+    res = client.post("/api/drafts").json()
+    assert "Felix Arsenault" not in by_person(res["drafts"])
+    assert any(
+        s["person"] == "Felix Arsenault" and s["reason"] == "missing_email"
+        for s in res["skipped_people"]
+    )
 
 
-def test_bianca_inconsistent_dates_held_out(client):
+def test_bianca_inconsistent_dates_actionable_with_flag(client):
     flags = client.get("/api/flags").json()["flags"]
     assert any(f["item_id"] == "OI-032" and f["type"] == "inconsistent_dates" for f in flags)
     d = by_person(client.post("/api/drafts").json()["drafts"])["Bianca Rossi"]
-    assert d["item_ids"] == ["OI-031"] and "OI-032" not in d["body"]
-    r = client.post("/api/items/OI-032/confirm-dates").json()
-    assert sorted(by_person(r["drafts"])["Bianca Rossi"]["item_ids"]) == ["OI-031", "OI-032"]
+    assert sorted(d["item_ids"]) == ["OI-031", "OI-032"]
+    assert "OI-032" in d["body"] and d["validation"]["ok"]
 
 
 def test_tara_internal_friendly(client):
@@ -185,8 +182,16 @@ def test_approve_and_skip(client):
 def test_received_leaves_list_and_regenerates_draft(client):
     client.post("/api/drafts")
     r = client.post("/api/items/OI-002/received").json()
-    assert r["item"] == {"id": "OI-002", "status": "Received", "stage": "received"}
-    assert r["summary"]["received"] == 8 and r["summary"]["reminder_2"] == 6
+    assert r["item"] == {
+        "id": "OI-002",
+        "status": "Received",
+        "stage": "received",
+        "date_received": "2026-12-29",
+        "archived": True,
+        "archived_at": "2026-12-29T00:00:00Z",
+        "archive_reason": "received",
+    }
+    assert r["summary"]["received"] == 8 and r["summary"]["reminder_2"] == 6 and r["summary"]["archived"] == 9
     avery = by_person(client.get("/api/drafts").json()["drafts"])["Avery Stone"]
     assert "OI-002" not in avery["item_ids"] and "OI-002" not in avery["body"]
     # Last actionable item received -> draft removed.

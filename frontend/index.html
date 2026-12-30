@@ -3,9 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Outstanding Items Chaser</title>
+    <meta name="theme-color" content="#f5f1ec" />
+    <link rel="icon" href="data:," />
+    <title>Chaseboard: Outstanding Items Chaser</title>
+    <script>
+      // Apply the saved light/dark mode before first paint (no flash).
+      (function () {
+        var d = document.documentElement;
+        var mode = null;
+        try { mode = localStorage.getItem("chaseboard_theme"); } catch (e) {}
+        if (mode !== "light" && mode !== "dark") mode = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        d.dataset.theme = mode;
+      })();
+    </script>
   </head>
-  <body class="bg-stone-100">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

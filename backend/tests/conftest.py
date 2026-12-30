@@ -81,7 +81,7 @@ def deterministic_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def client(deterministic_env: Path) -> Iterator[Any]:
+def client(deterministic_env: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """Return an HTTP client against TEST_BASE_URL or an in-process FastAPI TestClient."""
     base_url = os.environ.get("TEST_BASE_URL")
     if base_url:
@@ -90,6 +90,14 @@ def client(deterministic_env: Path) -> Iterator[Any]:
         return
 
     app = _load_backend_app()
+    try:
+        from app import store
+        from app.models import AppState
+
+        monkeypatch.setattr(store, "DB_PATH", deterministic_env)
+        monkeypatch.setattr(store, "_state", AppState())
+    except Exception:
+        pass
     with TestClient(app) as test_client:
         yield test_client
 

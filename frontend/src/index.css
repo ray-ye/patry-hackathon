@@ -1,3 +1,214 @@
 @import "tailwindcss";
 
-body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+/*
+  Theming model
+  -------------
+  One editorial theme, two modes. Every component uses semantic tokens
+  (bg-canvas, text-ink, rounded-card, ...). The values are CSS custom properties
+  on :root (light) and [data-theme="dark"] (dark), so swapping the palette later
+  means editing this file only. Tailwind v4 maps the tokens to utilities through
+  @theme inline below; there is no tailwind.config.js.
+*/
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-cta: var(--cta);
+  --color-cta-ink: var(--cta-ink);
+  --color-cta-hover: var(--cta-hover);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-side: var(--side);
+  --color-side-ink: var(--side-ink);
+  --color-side-muted: var(--side-muted);
+  --color-side-active: var(--side-active);
+  --color-side-active-ink: var(--side-active-ink);
+  --color-side-line: var(--side-line);
+
+  --radius-btn: var(--r-btn);
+  --radius-card: var(--r-card);
+  --radius-input: var(--r-input);
+  --radius-badge: var(--r-badge);
+
+  --font-sans: var(--f-body);
+  --font-mono: var(--f-mono);
+
+  --shadow-card: var(--sh-card);
+  --shadow-lift: var(--sh-lift);
+  --shadow-float: var(--sh-float);
+}
+
+/* ---------- Editorial theme, light. Cream canvas, white cards, charcoal CTA, orange accent. ---------- */
+:root {
+  --f-body: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --f-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.02em;
+  --r-btn: 8px;
+  --r-card: 12px;
+  --r-input: 8px;
+  --r-badge: 4px;
+
+  --canvas: #f5f1ec;
+  --surface: #ffffff;
+  --surface-2: #f8f5f1;
+  --line: #e7e2db;
+  --line-strong: #d3cec6;
+  --ink: #111111;
+  --ink-2: #3a3a38;
+  --muted: #626260;
+  --accent: #c94400;
+  --accent-soft: #ffeadc;
+  --cta: #111111;
+  --cta-ink: #ffffff;
+  --cta-hover: #333331;
+  --side: #f5f1ec;
+  --side-ink: #111111;
+  --side-muted: #626260;
+  --side-active: #ffffff;
+  --side-active-ink: #111111;
+  --side-line: #e7e2db;
+  --sh-card: none;
+  --sh-lift: 0 6px 18px rgb(60 44 30 / 0.10);
+  --sh-float: 0 12px 32px rgb(60 44 30 / 0.14);
+
+  /* Stage colors: solid, one per stage, used for every stage mark (badges, charts,
+     headers). Reserved for stages; only red is shared, with errors. Text on each
+     *-ink pair passes WCAG AA 4.5:1. */
+  --stage-escalate: #da1e28;   --stage-escalate-ink: #ffffff;
+  --stage-reminder_2: #ea6a0a; --stage-reminder_2-ink: #111111;
+  --stage-reminder_1: #2563eb; --stage-reminder_1-ink: #ffffff;
+  --stage-wait: #6b7280;       --stage-wait-ink: #ffffff;
+
+  /* Project donut: 7 rich (not neon) colors, none of them a stage color, plus a
+     light neutral for "All other projects" that recedes on the white card. */
+  --chart-cat-1: #7c3aed;
+  --chart-cat-2: #ca8a04;
+  --chart-cat-3: #0d9488;
+  --chart-cat-4: #db2777;
+  --chart-cat-5: #65a30d;
+  --chart-cat-6: #0891b2;
+  --chart-cat-7: #86198f;
+  --chart-other: #c4c4cc;
+}
+
+/* ---------- Editorial theme, dark. ---------- */
+[data-theme="dark"] {
+  --canvas: #141413;
+  --surface: #1c1c1b;
+  --surface-2: #232322;
+  --line: #2e2e2c;
+  --line-strong: #3d3d3a;
+  --ink: #f5f1ec;
+  --ink-2: #d6d1ca;
+  --muted: #a39e97;
+  --accent: #ff7a3d;
+  --accent-soft: #3a2216;
+  --cta: #f5f1ec;
+  --cta-ink: #111111;
+  --cta-hover: #dcd7d0;
+  --side: #141413;
+  --side-ink: #f5f1ec;
+  --side-muted: #a39e97;
+  --side-active: #232322;
+  --side-active-ink: #f5f1ec;
+  --side-line: #2e2e2c;
+  --sh-lift: 0 6px 18px rgb(0 0 0 / 0.40);
+  --sh-float: 0 12px 32px rgb(0 0 0 / 0.5);
+
+  /* Stage colors, dark mode. Dark text on every one keeps 4.5:1 or better. */
+  --stage-escalate: #f04438;   --stage-escalate-ink: #111111;
+  --stage-reminder_2: #f78a1d; --stage-reminder_2-ink: #111111;
+  --stage-reminder_1: #3b82f6; --stage-reminder_1-ink: #111111;
+  --stage-wait: #8a8f98;       --stage-wait-ink: #111111;
+
+  /* Same donut hues, lifted for the dark surface. "Other" stays a dim grey so it
+     recedes and is never the brightest slice. */
+  --chart-cat-1: #8b5cf6;
+  --chart-cat-2: #eab308;
+  --chart-cat-3: #14b8a6;
+  --chart-cat-4: #ec4899;
+  --chart-cat-5: #84cc16;
+  --chart-cat-6: #22d3ee;
+  --chart-cat-7: #c026d3;
+  --chart-other: #57575f;
+}
+
+/* ---------- Shared semantic colors (status + non-chase stages), per mode ---------- */
+:root {
+  --danger: #b42318;
+  --danger-soft: #fdeceb;
+  --ok: #1c6b3a;
+  --ok-soft: #e3f4e8;
+  --warn: #8a5a00;
+  --warn-soft: #fdf1d6;
+
+  --st-no_due_date-bg: #f6efc6; --st-no_due_date-fg: #5f4e00;
+  --st-received-bg: #ddf1e3;   --st-received-fg: #1c6b3a;
+  --st-cancelled-bg: #ececec;  --st-cancelled-fg: #575757;
+  --st-not_overdue-bg: transparent; --st-not_overdue-fg: #525252;
+}
+[data-theme="dark"] {
+  --danger: #ff8a80;
+  --danger-soft: #3a1714;
+  --ok: #7ad69a;
+  --ok-soft: #14301f;
+  --warn: #f4c766;
+  --warn-soft: #362a10;
+
+  --st-no_due_date-bg: rgb(234 179 8 / 0.16); --st-no_due_date-fg: #fde68a;
+  --st-received-bg: rgb(34 197 94 / 0.16);    --st-received-fg: #86efac;
+  --st-cancelled-bg: rgb(255 255 255 / 0.06); --st-cancelled-fg: #b3b3b3;
+  --st-not_overdue-bg: transparent;           --st-not_overdue-fg: #b3b3b3;
+}
+
+html {
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--f-body);
+  color-scheme: light;
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-theme="dark"] { color-scheme: dark; }
+body { margin: 0; }
+button, a, select, input, textarea, summary { touch-action: manipulation; }
+
+/* Display numbers and headings use the theme's display weight and tracking. */
+.display {
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+}
+.tnum { font-variant-numeric: tabular-nums; }
+h1, h2, h3 { text-wrap: balance; }
+
+/* Native selects need explicit colors for Windows dark mode. */
+select { background-color: var(--surface); color: var(--ink); }
+
+/* Reduced motion: transitions become instant. Press and lift movement is also
+   gated with Tailwind's motion-safe: variant, so it never runs here. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes hint-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}

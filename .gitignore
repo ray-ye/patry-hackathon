@@ -9,3 +9,6 @@ __pycache__/
 dist/
 .DS_Store
 *.tsbuildinfo
+images/
+INSTRUCTIONS.md
+data/

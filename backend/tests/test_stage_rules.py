@@ -34,7 +34,7 @@ def _import_single_item(
     assert import_resp.status_code == 200, (
         f"POST /api/import failed ({import_resp.status_code}): {import_resp.text}"
     )
-    items_resp = client.get("/api/items")
+    items_resp = client.get("/api/items", params={"include_archived": "true"})
     assert items_resp.status_code == 200, items_resp.text
     items = items_resp.json()["items"]
     assert len(items) == 1
@@ -168,6 +168,16 @@ def test_stage_boundary_cases(
     )
     assert import_payload["summary"]["total"] == 1
     assert import_payload["summary"][expected_stage] == 1
+
+    # Default GET /api/items excludes archived (received/cancelled) items.
+    default_items = client.get("/api/items").json()["items"]
+    if expected_stage in {"received", "cancelled"}:
+        assert item["archived"] is True
+        assert item["archive_reason"] == expected_stage
+        assert default_items == []
+    else:
+        assert item["archived"] is False
+        assert len(default_items) == 1
 
     people_resp = client.get("/api/people")
     assert people_resp.status_code == 200, people_resp.text

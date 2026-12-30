@@ -13,10 +13,22 @@ Stage = Literal[
 FlagType = Literal[
     "missing_email", "missing_due_date", "missing_escalation",
     "inconsistent_dates", "unknown_item",
-    "mixed_requesters",  # additive: not in CONTRACT.md enum (see PLAN.md Known gaps)
 ]
-DraftStatus = Literal["draft", "approved", "skipped"]
+DraftStatus = Literal["draft", "approved", "skipped"]  # skipped is legacy deprecated
 DraftSource = Literal["ai", "stub", "template"]
+ArchiveReason = Literal["received", "cancelled", "manual"]
+ContactSource = Literal["excel", "manual"]
+AIChatRole = Literal["user", "assistant"]
+ArchiveSortBy = Literal["archived_at", "due_date", "project", "owed_by", "item", "archive_reason"]
+SortDir = Literal["asc", "desc"]
+DraftSkipReason = Literal[
+    "missing_email",
+    "wait_stage",
+    "no_due_date",
+    "already_drafted",
+    "already_approved",
+    "already_skipped",
+]
 
 
 class Settings(BaseModel):
@@ -28,12 +40,34 @@ class Settings(BaseModel):
 
 
 class Contact(BaseModel):
+    id: str = ""
     name: str
+    email: Optional[str] = None
     organisation: Optional[str] = None
     party_type: Optional[str] = None
+    escalation_contact_name: Optional[str] = None
+    escalation_contact_email: Optional[str] = None
+    created_at: str = ""
+    updated_at: str = ""
+    source: ContactSource = "excel"
+
+
+class ContactCreate(BaseModel):
+    name: str
     email: Optional[str] = None
-    escalation_name: Optional[str] = None
-    escalation_email: Optional[str] = None
+    organisation: Optional[str] = None
+    party_type: Optional[str] = None
+    escalation_contact_name: Optional[str] = None
+    escalation_contact_email: Optional[str] = None
+
+
+class ContactUpdate(BaseModel):
+    name: Optional[str] = None
+    email: Optional[str] = None
+    organisation: Optional[str] = None
+    party_type: Optional[str] = None
+    escalation_contact_name: Optional[str] = None
+    escalation_contact_email: Optional[str] = None
 
 
 class Flag(BaseModel):
@@ -56,7 +90,7 @@ class Item(BaseModel):
     date_requested: Optional[date] = None
     due_date: Optional[date] = None
     status: str
-    date_received: Optional[date] = None  # additive
+    date_received: Optional[date] = None
     reminders_sent: int = 0
     last_reminder: Optional[date] = None
     priority: Optional[str] = None
@@ -65,6 +99,9 @@ class Item(BaseModel):
     # Derived by rules.recompute(); never trusted from input.
     stage: Stage = "not_overdue"
     days_overdue: Optional[int] = None
+    archived: bool = False
+    archived_at: Optional[str] = None
+    archive_reason: Optional[ArchiveReason] = None
     flags: list[Flag] = Field(default_factory=list)
 
 
@@ -78,6 +115,7 @@ class Summary(BaseModel):
     received: int = 0
     cancelled: int = 0
     not_overdue: int = 0
+    archived: int = 0
 
 
 class Person(BaseModel):
@@ -91,8 +129,14 @@ class Person(BaseModel):
     flags: list[Flag] = Field(default_factory=list)
     # additive helpers for drafting
     from_name: Optional[str] = None
-    draft_item_ids: list[str] = Field(default_factory=list)  # item_ids minus items held back
+    draft_item_ids: list[str] = Field(default_factory=list)
     cc_names: list[str] = Field(default_factory=list)
+
+
+class SkippedPerson(BaseModel):
+    person: str
+    reason: DraftSkipReason
+    message: str
 
 
 class Validation(BaseModel):
@@ -103,7 +147,7 @@ class Validation(BaseModel):
 class Draft(BaseModel):
     id: str
     person: str
-    to: Optional[str] = None  # null only when no email exists; approval is blocked
+    to: Optional[str] = None
     cc: list[str] = Field(default_factory=list)
     from_name: Optional[str] = None
     stage: Stage
@@ -115,7 +159,44 @@ class Draft(BaseModel):
     source: DraftSource
     generation_notes: list[str] = Field(default_factory=list)  # additive: why AI output was rejected
     edited: bool = False  # additive
-    provider: Optional[str] = None  # additive: gemini | groq | anthropic | openai when source == 'ai'
+    provider: Optional[str] = None  # additive: configured provider name when source == 'ai'
+
+
+class AIEditRequest(BaseModel):
+    instruction: str
+    tone: Optional[str] = None
+    selected_text: Optional[str] = None
+
+
+class AIEditResponse(BaseModel):
+    draft_id: str
+    proposed_subject: str
+    proposed_body: str
+    change_summary: str
+    validation: Validation
+    source: DraftSource
+    provider: Optional[str] = None
+
+
+class AIChatMessage(BaseModel):
+    role: AIChatRole
+    content: str
+
+
+class AIChatRequest(BaseModel):
+    messages: list[AIChatMessage] = Field(default_factory=list)
+    instruction: str
+
+
+class AIChatResponse(BaseModel):
+    draft_id: str
+    assistant_message: str
+    proposed_subject: Optional[str] = None
+    proposed_body: Optional[str] = None
+    change_summary: str
+    validation: Validation
+    source: DraftSource
+    provider: Optional[str] = None
 
 
 class AppState(BaseModel):
@@ -123,7 +204,6 @@ class AppState(BaseModel):
     items: list[Item] = Field(default_factory=list)
     contacts: list[Contact] = Field(default_factory=list)
     drafts: list[Draft] = Field(default_factory=list)
-    # Items with inconsistent dates stay out of drafts until the PM confirms them.
+    # Retained for backwards compatibility with optional overrides.
     dates_confirmed: list[str] = Field(default_factory=list)
-    # PM-entered recipient addresses for people with no email (keyed by person name).
     email_overrides: dict[str, str] = Field(default_factory=dict)
