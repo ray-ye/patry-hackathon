@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 
 export type HintEvent =
   | "first_upload" | "first_auto_draft_all" | "first_mark_received" | "first_approve_draft"
-  | "first_delete_draft" | "first_flag_seen" | "first_ai_edit" | "first_ai_chat" | "first_contact_edit"
+  | "first_delete_draft" | "first_flag_seen" | "first_ai_edit" | "first_contact_edit"
   | "first_recover_archived" | "first_reply_parse";
 
 interface Hint { id: string; title: string; body: string; event: HintEvent; dismiss_label: string }
@@ -29,8 +29,6 @@ const HINTS: Record<HintEvent, Hint> = {
     title: "Flags, not guesses", body: "Missing or inconsistent data is flagged here instead of guessed." },
   first_ai_edit: { id: "hint-first-ai-edit", event: "first_ai_edit", dismiss_label: "Got it",
     title: "AI proposed a revision", body: "It was written from the register facts. Apply saves it; Reject discards it." },
-  first_ai_chat: { id: "hint-first-ai-chat", event: "first_ai_chat", dismiss_label: "Got it",
-    title: "Chat is scoped to this draft", body: "The AI only works on this one email. Nothing is saved until you apply a proposal." },
   first_contact_edit: { id: "hint-first-contact-edit", event: "first_contact_edit", dismiss_label: "Got it",
     title: "Contact saved", body: "Saved to the database. Flags, recipients and CCs updated automatically." },
   first_recover_archived: { id: "hint-first-recover-archived", event: "first_recover_archived", dismiss_label: "Got it",

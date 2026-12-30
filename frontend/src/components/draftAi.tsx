@@ -1,11 +1,11 @@
-import { ArrowClockwise, CheckCircle, PaperPlaneRight, Sparkle, WarningCircle, X } from "@phosphor-icons/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { CheckCircle, Sparkle, WarningCircle, X } from "@phosphor-icons/react";
+import { useEffect, useId, useState } from "react";
 import { api, type AiProposal, type Draft } from "../api";
-import { useData, type ChatTurn } from "../state/data";
+import { useData } from "../state/data";
 import { useHints } from "../state/hints";
 import { Button, InlineError, SelectField, SourceBadge, focusRing } from "./ui";
 
-// AI edit and AI side chat (CONTRACT.md). Both return proposals only: the stored
+// AI edit (CONTRACT.md). It returns a proposal only: the stored
 // draft changes only when the Project Manager presses Apply, which calls
 // PATCH /api/drafts/{id} and reruns validation server-side.
 
@@ -16,15 +16,10 @@ const TONES = [
   { value: "concise", label: "Concise" },
   { value: "neutral", label: "Neutral" },
 ];
-const STARTERS = ["Make shorter", "Soften tone", "Highlight blocking impact"];
-
-/** A chat proposal the Project Manager has not applied or rejected yet. */
-export const pendingTurn = (turns: ChatTurn[] | undefined) =>
-  [...(turns ?? [])].reverse().find((t) => t.role === "assistant" && t.proposal?.proposed_body != null && !t.outcome);
 
 /** Proposed subject/body with change summary and validation. Apply is blocked when validation fails. */
-export function ProposalCard({ proposal, onApply, onReject, busy, compact = false }: {
-  proposal: AiProposal; onApply: () => void; onReject: () => void; busy: boolean; compact?: boolean;
+function ProposalCard({ proposal, onApply, onReject, busy }: {
+  proposal: AiProposal; onApply: () => void; onReject: () => void; busy: boolean;
 }) {
   const ok = proposal.validation.ok;
   return (
@@ -38,7 +33,7 @@ export function ProposalCard({ proposal, onApply, onReject, busy, compact = fals
         <p className="text-sm"><span className="text-muted">Subject: </span><span className="font-medium text-ink">{proposal.proposed_subject}</span></p>
       )}
       {proposal.proposed_body && (
-        <div className={`whitespace-pre-wrap break-words rounded-input bg-surface-2 px-3 py-2 text-sm leading-relaxed text-ink-2 ${compact ? "max-h-72 overflow-y-auto" : ""}`}>
+        <div className="whitespace-pre-wrap break-words rounded-input bg-surface-2 px-3 py-2 text-sm leading-relaxed text-ink-2">
           {proposal.proposed_body}
         </div>
       )}
@@ -155,139 +150,5 @@ export function AiEditPanel({ draft, initialSelection, onClose, onPendingChange 
         <Button variant="ghost" size="sm" onClick={onClose} disabled={busy !== null}>Cancel</Button>
       </div>
     </div>
-  );
-}
-
-/** Collapsible side chat scoped to one draft. History lives in memory per draft_id. */
-export function ChatPanel({ draft, onClose }: { draft: Draft; onClose: () => void }) {
-  const { chats, setChat, editDraft } = useData();
-  const { trigger } = useHints();
-  const turns = chats[draft.id] ?? [];
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState<"send" | "apply" | null>(null);
-  const [error, setError] = useState<{ message: string; instruction: string } | null>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const inputId = useId();
-  const locked = draft.status !== "draft";
-  const pending = pendingTurn(turns);
-
-  useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }); }, [turns.length, busy, error]);
-
-  async function send(instruction: string, retry = false) {
-    const clean = instruction.trim();
-    if (!clean || busy) return;
-    // History sent to the API: prior turns only, role + content.
-    const history = (retry ? turns.slice(0, -1) : turns).map(({ role, content }) => ({ role, content }));
-    if (!retry) setChat(draft.id, (t) => [...t, { role: "user", content: clean }]);
-    setText(""); setBusy("send"); setError(null);
-    try {
-      const res = await api.aiChat(draft.id, history, clean);
-      setChat(draft.id, (t) => [...t.map((x) => (x.proposal && !x.outcome ? { ...x, outcome: "rejected" as const } : x)),
-        { role: "assistant", content: res.assistant_message, proposal: res.proposed_body != null ? res : undefined }]);
-      trigger("first_ai_chat");
-    } catch (e) {
-      setError({ message: (e as Error).message, instruction: clean });
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function apply(turn: ChatTurn) {
-    const p = turn.proposal;
-    if (!p?.proposed_body) return;
-    setBusy("apply"); setError(null);
-    try {
-      await editDraft(draft.id, { subject: p.proposed_subject ?? draft.subject, body: p.proposed_body });
-      setChat(draft.id, (t) => t.map((x) => (x === turn ? { ...x, outcome: "applied" } : x)));
-    } catch (e) {
-      setError({ message: (e as Error).message, instruction: "" });
-    } finally {
-      setBusy(null);
-    }
-  }
-  const reject = (turn: ChatTurn) => setChat(draft.id, (t) => t.map((x) => (x === turn ? { ...x, outcome: "rejected" } : x)));
-
-  function close() {
-    if (pending) {
-      if (!window.confirm("Close the chat and discard the AI proposal you haven't applied?")) return;
-      reject(pending);
-    }
-    onClose();
-  }
-
-  return (
-    <aside aria-label={`AI chat for the draft to ${draft.person}`}
-      className="flex max-h-[calc(100dvh-7rem)] min-h-[24rem] flex-col rounded-card border border-line bg-surface shadow-card">
-      <header className="flex items-center gap-2 border-b border-line px-4 py-3">
-        <Sparkle size={16} weight="fill" aria-hidden="true" className="text-ink" />
-        <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold text-ink">AI chat</h2>
-          <p className="truncate text-xs text-muted">Only this draft: {draft.person}</p>
-        </div>
-        <button type="button" onClick={close} aria-label="Close AI chat"
-          className={`rounded-btn p-1.5 text-muted transition-[background-color,color] duration-150 hover:bg-surface-2 hover:text-ink ${focusRing}`}>
-          <X size={16} aria-hidden="true" />
-        </button>
-      </header>
-
-      <div ref={listRef} role="log" aria-live="polite" aria-label="Chat messages" tabIndex={0}
-        className={`relative flex-1 space-y-3 overflow-y-auto px-4 py-3 ${focusRing}`}>
-        {turns.length === 0 && !busy && (
-          <div className="space-y-3 py-2">
-            <p className="text-sm text-ink-2">Ask for a change to this email. The AI can't change the recipient, CC, items or stage, and nothing is saved until you apply.</p>
-            {!locked && (
-              <div className="flex flex-wrap gap-2">
-                {STARTERS.map((s) => (
-                  <Button key={s} size="sm" onClick={() => void send(s)}>{s}</Button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-        {turns.map((t, n) => (
-          <div key={n} className={t.role === "user" ? "flex justify-end" : "space-y-2"}>
-            {t.role === "user" ? (
-              <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-input bg-cta px-3 py-2 text-sm text-cta-ink">{t.content}</p>
-            ) : (
-              <>
-                <p className="whitespace-pre-wrap break-words rounded-input bg-surface-2 px-3 py-2 text-sm text-ink-2">{t.content}</p>
-                {t.proposal && !t.outcome && (
-                  <ProposalCard compact proposal={t.proposal} busy={busy === "apply"} onApply={() => void apply(t)} onReject={() => reject(t)} />
-                )}
-                {t.proposal && t.outcome && (
-                  <p className="text-xs text-muted">{t.outcome === "applied" ? "Proposal applied and saved to the draft." : "Proposal rejected. The draft was not changed."}</p>
-                )}
-              </>
-            )}
-          </div>
-        ))}
-        {busy === "send" && <p className="text-sm text-muted" role="status">Thinking…</p>}
-        {error && (
-          <InlineError message={/unchanged|not changed/i.test(error.message) ? error.message : `${error.message} The draft was not changed.`} onDismiss={() => setError(null)}
-            action={error.instruction ? (
-              <Button size="sm" onClick={() => void send(error.instruction, true)} disabled={busy !== null}>
-                <ArrowClockwise size={14} aria-hidden="true" />Retry
-              </Button>
-            ) : undefined} />
-        )}
-      </div>
-
-      <form className="border-t border-line p-3" onSubmit={(e) => { e.preventDefault(); void send(text); }}>
-        {locked ? (
-          <p className="text-xs text-muted">This draft is {draft.status}, so it can't be changed.</p>
-        ) : (
-          <div className="flex items-end gap-2">
-            <label htmlFor={inputId} className="sr-only">Message to the AI about this draft</label>
-            <textarea id={inputId} name="ai-chat" rows={2} value={text} onChange={(e) => setText(e.target.value)} autoComplete="off"
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(text); } }}
-              disabled={busy !== null} placeholder="Ask for a change…"
-              className="min-w-0 flex-1 resize-none rounded-input border border-line-strong bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60" />
-            <Button type="submit" variant="primary" disabled={busy !== null || !text.trim()} aria-label="Send">
-              <PaperPlaneRight size={16} weight="fill" aria-hidden="true" />
-            </Button>
-          </div>
-        )}
-      </form>
-    </aside>
   );
 }

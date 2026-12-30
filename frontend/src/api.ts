@@ -50,7 +50,7 @@ export type SortDir = "asc" | "desc";
 
 export interface DeleteDraftResult { deleted: boolean; draft_id: string; person: string; item_ids: string[] }
 
-/** Shared by AI edit and AI chat: a proposal only. Nothing is saved until Apply (PATCH). */
+/** AI edit result: a proposal only. Nothing is saved until Apply (PATCH). */
 export interface AiProposal {
   draft_id: string;
   proposed_subject: string | null;
@@ -61,8 +61,6 @@ export interface AiProposal {
   provider: string | null;
 }
 export interface AiEditRequest { instruction: string; tone?: string | null; selected_text?: string | null }
-export interface AiChatMessage { role: "user" | "assistant"; content: string }
-export interface AiChatResult extends AiProposal { assistant_message: string }
 
 export interface RecoverResult {
   item: Pick<Item, "id" | "status" | "stage" | "days_overdue" | "date_received" | "archived" | "archived_at" | "archive_reason">;
@@ -137,8 +135,6 @@ export const api = {
   approve: (id: string) => call<Draft>(`/api/drafts/${id}/approve`, send("POST")),
   deleteDraft: (id: string) => call<DeleteDraftResult>(`/api/drafts/${id}`, { method: "DELETE" }),
   aiEdit: (id: string, req: AiEditRequest) => call<AiProposal>(`/api/drafts/${id}/ai-edit`, send("POST", req)),
-  aiChat: (id: string, messages: AiChatMessage[], instruction: string) =>
-    call<AiChatResult>(`/api/drafts/${id}/ai-chat`, send("POST", { messages, instruction })),
   recover: (id: string) => call<RecoverResult>(`/api/items/${id}/recover`, send("POST")),
   contacts: () => call<{ contacts: Contact[] }>("/api/contacts"),
   createContact: (fields: Partial<ContactFields> & { name: string }) => call<{ contact: Contact }>("/api/contacts", send("POST", fields)),

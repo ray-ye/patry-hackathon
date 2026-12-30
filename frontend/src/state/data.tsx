@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  api, ApiError, type AiChatMessage, type AiProposal, type AutoDraftResult, type Contact, type ContactFields, type DeleteDraftResult,
+  api, ApiError, type AutoDraftResult, type Contact, type ContactFields, type DeleteDraftResult,
   type Draft, type Flag, type Item, type Person, type Settings, type Summary,
 } from "../api";
 import { useHints } from "./hints";
@@ -9,12 +9,6 @@ import { useHints } from "./hints";
 // the loaded register and drafts.
 
 type Status = "loading" | "empty" | "ready" | "error";
-
-/** One AI side-chat turn. Only role and content are sent back to the API. */
-export interface ChatTurn extends AiChatMessage {
-  proposal?: AiProposal;            // assistant turns that proposed a revision
-  outcome?: "applied" | "rejected"; // what the Project Manager did with it
-}
 
 interface DataState {
   status: Status;
@@ -31,8 +25,6 @@ interface DataState {
   lastAutoDraft: AutoDraftResult | null;
   /** Bumps whenever server data changes, so views with their own fetch (Archive) refetch. */
   version: number;
-  /** AI side chat history per draft_id. Memory only: cleared on reload and on a new upload. */
-  chats: Record<string, ChatTurn[]>;
 }
 
 interface DataActions {
@@ -46,7 +38,6 @@ interface DataActions {
   recover: (id: string) => Promise<void>;
   createContact: (fields: Partial<ContactFields> & { name: string }) => Promise<Contact>;
   updateContact: (id: string, fields: Partial<ContactFields>) => Promise<Contact>;
-  setChat: (draftId: string, update: (turns: ChatTurn[]) => ChatTurn[]) => void;
   clearAutoDraft: () => void;
 }
 
@@ -71,7 +62,7 @@ function collectFlags(items: Item[], people: Person[], extra: Flag[] = []): Flag
 
 const EMPTY: DataState = {
   status: "loading", error: null, today: null, summary: null, settings: null, items: [], people: [],
-  drafts: [], flags: [], aiMode: null, providers: [], lastAutoDraft: null, version: 0, chats: {},
+  drafts: [], flags: [], aiMode: null, providers: [], lastAutoDraft: null, version: 0,
 };
 
 export function DataProvider({ children }: { children: ReactNode }) {
@@ -111,7 +102,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const upload = useCallback(async (file: File) => {
     const res = await api.importFile(file);
     importFlags.current = res.flags;
-    setState((s) => ({ ...s, lastAutoDraft: null, drafts: [], chats: {} }));
+    setState((s) => ({ ...s, lastAutoDraft: null, drafts: [] }));
     await refresh();
     trigger("first_upload");
   }, [refresh, trigger]);
@@ -156,9 +147,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const deleteDraft = useCallback(async (id: string) => {
     const res = await api.deleteDraft(id);
     setState((s) => {
-      const chats = { ...s.chats };
-      delete chats[id];
-      return { ...s, drafts: s.drafts.filter((d) => d.id !== id), chats };
+      return { ...s, drafts: s.drafts.filter((d) => d.id !== id) };
     });
     trigger("first_delete_draft");
     return res;
@@ -187,14 +176,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return res.contact;
   }, [refresh, trigger]);
 
-  const setChat = useCallback((draftId: string, update: (turns: ChatTurn[]) => ChatTurn[]) =>
-    setState((s) => ({ ...s, chats: { ...s.chats, [draftId]: update(s.chats[draftId] ?? []) } })), []);
 
   const clearAutoDraft = useCallback(() => setState((s) => ({ ...s, lastAutoDraft: null })), []);
 
   const value = useMemo(
-    () => ({ ...state, refresh, upload, autoDraftAll, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, setChat, clearAutoDraft }),
-    [state, refresh, upload, autoDraftAll, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, setChat, clearAutoDraft],
+    () => ({ ...state, refresh, upload, autoDraftAll, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, clearAutoDraft }),
+    [state, refresh, upload, autoDraftAll, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, clearAutoDraft],
   );
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
