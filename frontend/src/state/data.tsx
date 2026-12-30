@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   api, ApiError, type BatchDeleteResult, type BatchDraftResult, type Contact, type ContactFields, type DeleteDraftResult,
-  type Draft, type Flag, type Item, type Person, type Settings, type Summary,
+  type Draft, type Flag, type Item, type Person, type ResolveFlagPayload, type ResolveFlagResult, type Settings, type Summary,
 } from "../api";
 import { useHints } from "./hints";
 import { useToast } from "./toast";
@@ -41,6 +41,7 @@ interface DataActions {
   recover: (id: string) => Promise<void>;
   createContact: (fields: Partial<ContactFields> & { name: string }) => Promise<Contact>;
   updateContact: (id: string, fields: Partial<ContactFields>) => Promise<Contact>;
+  resolveFlag: (flagId: string, payload: ResolveFlagPayload) => Promise<ResolveFlagResult>;
 }
 
 const DataContext = createContext<(DataState & DataActions) | null>(null);
@@ -226,6 +227,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [refresh, trigger, toast]);
   const updateContact = useCallback(async (id: string, fields: Partial<ContactFields>) => {
     const res = await api.updateContact(id, fields);
+    importFlags.current = res.flags; // the backend's current flags; drops any the save fixed
     toast.notify({ tone: "success", title: `${res.contact.name} saved`, body: "Flags, recipients and CCs updated." });
     trigger("first_contact_edit");
     await refresh();
@@ -233,10 +235,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [refresh, trigger, toast]);
 
 
+  // Flag resolution: the backend saves the correction and recomputes stages, flags,
+  // people, CCs and summary, so everything is refetched. Errors propagate unchanged
+  // so the Resolve dialog can stay open and show them. Nothing is sent.
+  const resolveFlag = useCallback(async (flagId: string, payload: ResolveFlagPayload) => {
+    const res = await api.resolveFlag(flagId, payload);
+    importFlags.current = res.remaining_flags;
+    toast.notify({ tone: "success", title: res.message, body: "Flags, stages and counts updated. Nothing was sent." });
+    trigger("first_resolve_flag");
+    await refresh();
+    return res;
+  }, [refresh, trigger, toast]);
 
   const value = useMemo(
-    () => ({ ...state, refresh, upload, batchDraft, batchDeleteDrafts, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact }),
-    [state, refresh, upload, batchDraft, batchDeleteDrafts, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact],
+    () => ({ ...state, refresh, upload, batchDraft, batchDeleteDrafts, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, resolveFlag }),
+    [state, refresh, upload, batchDraft, batchDeleteDrafts, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, resolveFlag],
   );
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
