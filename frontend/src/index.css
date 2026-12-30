@@ -94,17 +94,20 @@
   --stage-reminder_1: #2563eb; --stage-reminder_1-ink: #ffffff;
   --stage-wait: #6b7280;       --stage-wait-ink: #ffffff;
 
-  /* Project donut: the six INSTRUCTIONS.md colours, sorted warm to cool (red
-     end to blue end): orange, pink, rose, plum, purple, navy. Slot 1 goes to the
-     largest project. Plum, purple and navy are close in tone where they touch,
-     so slices keep a surface gap and every slice has a labelled legend row. */
-  --chart-cat-1: #F39F5A; /* orange */
-  --chart-cat-2: #E8BCB9; /* pink */
-  --chart-cat-3: #AE445A; /* rose */
-  --chart-cat-4: #662549; /* plum */
-  --chart-cat-5: #451952; /* purple */
-  --chart-cat-6: #1D1A39; /* navy */
-  --chart-other: #c4c4cc;
+  /* Project donut: one-hue ramp (reference: images/piechart.png). Slot 1, the
+     largest project, is the base orange of the dark mode toggle; each next slot
+     fades further toward the card colour. Change --chart-base to re-tint it.
+     Neighbouring steps are close by design (a single-hue ramp), so slices keep a
+     surface gap and every slice has a labelled legend row. */
+  --chart-base: #ff7a3d;
+  --chart-fade: #ffffff;
+  --chart-cat-1: var(--chart-base);
+  --chart-cat-2: color-mix(in oklab, var(--chart-base), var(--chart-fade) 16%);
+  --chart-cat-3: color-mix(in oklab, var(--chart-base), var(--chart-fade) 32%);
+  --chart-cat-4: color-mix(in oklab, var(--chart-base), var(--chart-fade) 48%);
+  --chart-cat-5: color-mix(in oklab, var(--chart-base), var(--chart-fade) 64%);
+  --chart-cat-6: color-mix(in oklab, var(--chart-base), var(--chart-fade) 80%);
+  --chart-other: #e5e5e5; /* "All other projects" slice, light mode */
 }
 
 /* ---------- Editorial theme, dark. ---------- */
@@ -137,16 +140,15 @@
   --stage-reminder_1: #3b82f6; --stage-reminder_1-ink: #111111;
   --stage-wait: #8a8f98;       --stage-wait-ink: #111111;
 
-  /* Same order. Rose, plum, purple and navy are lifted to lighter steps so they
-     show on the dark card and stay apart from each other (min colorblind
-     separation 9.3 between touching slices); orange and pink are unchanged. */
-  --chart-cat-1: #F39F5A; /* orange */
-  --chart-cat-2: #E8BCB9; /* pink */
-  --chart-cat-3: #d0627a; /* rose */
-  --chart-cat-4: #93406f; /* plum */
-  --chart-cat-5: #b05ab8; /* purple */
-  --chart-cat-6: #4a86ee; /* navy */
-  --chart-other: #57575f;
+  /* Same ramp on the dark card: steps fade toward the dark surface, so the
+     brightest slice is still the largest. */
+  --chart-fade: #1c1c1b;
+  --chart-cat-2: color-mix(in oklab, var(--chart-base), var(--chart-fade) 13%);
+  --chart-cat-3: color-mix(in oklab, var(--chart-base), var(--chart-fade) 26%);
+  --chart-cat-4: color-mix(in oklab, var(--chart-base), var(--chart-fade) 39%);
+  --chart-cat-5: color-mix(in oklab, var(--chart-base), var(--chart-fade) 52%);
+  --chart-cat-6: color-mix(in oklab, var(--chart-base), var(--chart-fade) 65%);
+  --chart-other: #4a4542; /* "All other projects", dark mode: warm grey at the same lightness as the darkest orange step */
 }
 
 /* ---------- Shared semantic colors (status + non-chase stages), per mode ---------- */
