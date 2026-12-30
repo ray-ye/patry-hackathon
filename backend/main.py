@@ -21,6 +21,8 @@ from app.models import (  # noqa: E402
     AIChatRequest,
     AIEditRequest,
     AppState,
+    BatchDeleteDraftsRequest,
+    BatchDraftRequest,
     ContactCreate,
     ContactUpdate,
     Draft,
@@ -228,6 +230,39 @@ def generate_drafts():
             "skipped_people": skipped_people,
             "drafts": s.drafts,
             "ai_mode": ai.mode(),
+        }
+
+
+@app.post("/api/drafts/batch")
+def batch_generate_drafts(payload: BatchDraftRequest):
+    if not any(i.strip() for i in payload.item_ids):
+        raise HTTPException(400, "Select at least one item to draft.")
+    with store.lock:
+        s = _state()
+        generated, skipped_items = drafts.batch_draft_items(s, payload.item_ids)
+        store.save()
+        return {
+            "drafts": generated,
+            "generated_count": len(generated),
+            "skipped_count": len(skipped_items),
+            "skipped_items": skipped_items,
+        }
+
+
+@app.post("/api/drafts/batch-delete")
+def batch_delete_drafts_route(payload: BatchDeleteDraftsRequest):
+    if not any(d.strip() for d in payload.draft_ids):
+        raise HTTPException(400, "Select at least one draft to delete.")
+    with store.lock:
+        s = _state()
+        deleted_ids, skipped_drafts = drafts.batch_delete_drafts(s, payload.draft_ids)
+        if deleted_ids:
+            store.save()
+        return {
+            "deleted_ids": deleted_ids,
+            "deleted_count": len(deleted_ids),
+            "skipped_count": len(skipped_drafts),
+            "skipped_drafts": skipped_drafts,
         }
 
 
