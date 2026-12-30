@@ -1,5 +1,5 @@
 import { Robot, Warning, WarningCircle, X } from "@phosphor-icons/react";
-import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import type { Draft, FlagType, Stage } from "../api";
 import { COLORED_STAGES, FLAG_LABEL, PROVIDER_LABEL, STAGE_LABEL, stageColor, stageInk } from "../lib/format";
 
@@ -224,5 +224,43 @@ export function ScrollArea({ label, className = "", maxHeight, fade = "surface",
       <div aria-hidden="true"
         className={`pointer-events-none absolute inset-x-0 bottom-0 h-6 rounded-b-[inherit] bg-gradient-to-t ${fade === "canvas" ? "from-canvas" : "from-surface"} to-transparent transition-[opacity] duration-150 ${more ? "opacity-100" : "opacity-0"}`} />
     </div>
+  );
+}
+
+/**
+ * Confirmation step before a destructive or state-changing action. Native <dialog>
+ * with showModal(): focus moves into it, Escape cancels, and the page behind is inert.
+ * Cancel gets initial focus so Enter never confirms by accident.
+ */
+export function ConfirmDialog({ open, title, children, confirmLabel, busyLabel, busy = false, tone = "primary", error, onConfirm, onCancel }: {
+  open: boolean; title: string; children: ReactNode; confirmLabel: string; busyLabel?: string; busy?: boolean;
+  tone?: "primary" | "danger"; error?: string | null; onConfirm: () => void; onCancel: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const bodyId = useId();
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog ref={ref} aria-labelledby={titleId} aria-describedby={bodyId}
+      onCancel={(e) => { e.preventDefault(); if (!busy) onCancel(); }}
+      onClick={(e) => { if (e.target === e.currentTarget && !busy) onCancel(); }}
+      className="m-auto w-[min(30rem,calc(100vw-2rem))] rounded-card border border-line bg-surface p-0 text-ink shadow-float backdrop:bg-[rgb(20_20_19/0.45)]">
+      {open && (
+        <div className="space-y-4 p-5">
+          <h2 id={titleId} className="display text-lg text-ink">{title}</h2>
+          <div id={bodyId} className="space-y-2 text-sm leading-relaxed text-ink-2">{children}</div>
+          {error && <InlineError message={error} />}
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <Button variant="ghost" onClick={onCancel} disabled={busy} autoFocus>Cancel</Button>
+            <Button variant={tone} onClick={onConfirm} disabled={busy}>{busy ? (busyLabel ?? "Working…") : confirmLabel}</Button>
+          </div>
+        </div>
+      )}
+    </dialog>
   );
 }

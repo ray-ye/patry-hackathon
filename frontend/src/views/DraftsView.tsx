@@ -1,9 +1,10 @@
-import { CheckCircle, EnvelopeSimple, MagnifyingGlass, PencilSimple, Prohibit, Sparkle, WarningCircle } from "@phosphor-icons/react";
+import { ChatCircleDots, CheckCircle, EnvelopeSimple, MagnifyingGlass, PencilSimple, Prohibit, Sparkle, Trash, WarningCircle } from "@phosphor-icons/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { Draft, Item, Person } from "../api";
+import { AiEditPanel, ChatPanel, pendingTurn } from "../components/draftAi";
 import {
-  Button, buttonClass, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, ScrollArea, Segmented, SelectField, SourceBadge, StageBadge,
+  Button, buttonClass, ConfirmDialog, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, ScrollArea, Segmented, SelectField, SourceBadge, StageBadge,
   StatusPill, ValidationPill, focusRing,
 } from "../components/ui";
 import { blanksLast, EMAIL_STAGES, fmtDate, fmtNum, natCmp, plural, STAGE_LABEL, STAGE_RANK } from "../lib/format";
@@ -45,7 +46,8 @@ export function DraftsView() {
   const tab = (params.get("tab") as Tab) || "review";
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const dirty = useRef(false);
+  const dirty = useRef(false);     // unsaved manual edits
+  const proposal = useRef(false);  // an AI edit proposal not yet applied or rejected
 
   // Warn before leaving the page with unsaved edits.
   useEffect(() => {
@@ -75,9 +77,18 @@ export function DraftsView() {
   }, [drafts, q, stageFilter, statusFilter, personByName]);
   const filtersOn = Boolean(q || stageFilter || statusFilter);
 
+  /** Confirms before anything unsaved is lost: manual edits, an AI edit proposal, or an open chat proposal. */
+  const confirmLeave = () => {
+    if (dirty.current && !window.confirm("Discard your unsaved edits to this draft?")) return false;
+    if (proposal.current && !window.confirm("Discard the AI proposal you haven't applied?")) return false;
+    const pendingChats = Object.entries(data.chats).filter(([, t]) => pendingTurn(t));
+    if (pendingChats.length && !window.confirm("Discard the AI chat proposal you haven't applied?")) return false;
+    for (const [id] of pendingChats) data.setChat(id, (t) => t.map((x) => (x.proposal && !x.outcome ? { ...x, outcome: "rejected" } : x)));
+    dirty.current = false; proposal.current = false;
+    return true;
+  };
   const setParam = (updates: Record<string, string | null>) => {
-    if (dirty.current && !window.confirm("Discard your unsaved edits to this draft?")) return;
-    dirty.current = false;
+    if (!confirmLeave()) return;
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(updates)) { if (v) next.set(k, v); else next.delete(k); }
     setParams(next, { replace: true });
@@ -98,7 +109,7 @@ export function DraftsView() {
   const counts = {
     draft: drafts.filter((d) => d.status === "draft").length,
     approved: drafts.filter((d) => d.status === "approved").length,
-    skipped: drafts.filter((d) => d.status === "skipped").length,
+    skipped: drafts.filter((d) => d.status === "skipped").length, // legacy only
   };
 
   return (
@@ -106,7 +117,7 @@ export function DraftsView() {
       <PageHeader
         title="Email Drafts"
         description={drafts.length
-          ? `${plural(drafts.length, "draft")}: ${counts.draft} to review, ${counts.approved} approved, ${counts.skipped} skipped. Approving saves only; nothing is sent.`
+          ? `${plural(drafts.length, "draft")}: ${counts.draft} to review, ${counts.approved} approved${counts.skipped ? `, ${counts.skipped} skipped` : ""}. Approving saves only; nothing is sent.`
           : "One draft per person who needs chasing. You approve every email."}
         actions={drafts.length > 0 && (
           <Segmented label="Drafts view" value={tab} onChange={(v) => setParam({ tab: v === "review" ? null : v })}
@@ -122,7 +133,7 @@ export function DraftsView() {
             <Sparkle size={16} weight="fill" aria-hidden="true" />{drafting ? "Drafting…" : "Auto draft all"}
           </Button>} />
       ) : tab === "compare" ? (
-        <Compare drafts={sorted} people={people} itemById={itemById} itemSort={itemSort} params={params} setParam={setParam} dirty={dirty} />
+        <Compare drafts={sorted} people={people} itemById={itemById} itemSort={itemSort} params={params} setParam={setParam} dirty={dirty} proposal={proposal} confirmLeave={confirmLeave} />
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -136,7 +147,7 @@ export function DraftsView() {
             <SelectField name="stage" label="Stage" value={stageFilter} onChange={(v) => setParam({ stage: v })}
               options={[{ value: "", label: "All" }, ...EMAIL_STAGES.map((st) => ({ value: st, label: STAGE_LABEL[st] }))]} />
             <SelectField name="status" label="Status" value={statusFilter} onChange={(v) => setParam({ status: v })}
-              options={[{ value: "", label: "All" }, { value: "draft", label: "To review" }, { value: "approved", label: "Approved" }, { value: "skipped", label: "Skipped" }]} />
+              options={[{ value: "", label: "All" }, { value: "draft", label: "To review" }, { value: "approved", label: "Approved" }]} />
             <SelectField name="sort" label="Sort items in each draft" value={itemSort} onChange={(v) => setParam({ sort: v === "due" ? null : v })} options={ITEM_SORTS} />
             {filtersOn && (
               <Button variant="ghost" size="sm" onClick={() => setParam({ q: null, stage: null, status: null })}>Clear filters</Button>
@@ -149,7 +160,8 @@ export function DraftsView() {
             <EmptyState title="No drafts match these filters" body="Try a different search, stage or status."
               action={<Button onClick={() => setParam({ q: null, stage: null, status: null })}>Clear filters</Button>} />
           ) : (
-            <Review drafts={filtered} itemById={itemById} itemSort={itemSort} personByName={personByName} selectedId={params.get("draft")} setParam={setParam} dirty={dirty} />
+            <Review drafts={filtered} itemById={itemById} itemSort={itemSort} personByName={personByName} selectedId={params.get("draft")} setParam={setParam}
+              dirty={dirty} proposal={proposal} confirmLeave={confirmLeave} />
           )}
         </div>
       )}
@@ -157,13 +169,28 @@ export function DraftsView() {
   );
 }
 
-function Review({ drafts, itemById, itemSort, personByName, selectedId, setParam, dirty }: {
+interface GuardProps {
+  dirty: React.MutableRefObject<boolean>; proposal: React.MutableRefObject<boolean>; confirmLeave: () => boolean;
+}
+
+function Review({ drafts, itemById, itemSort, personByName, selectedId, setParam, dirty, proposal, confirmLeave }: {
   drafts: Draft[]; itemById: Map<string, Item>; itemSort: ItemSort; personByName: Map<string, Person>; selectedId: string | null;
-  setParam: (u: Record<string, string | null>) => void; dirty: React.MutableRefObject<boolean>;
-}) {
+  setParam: (u: Record<string, string | null>) => void;
+} & GuardProps) {
   const selected = drafts.find((d) => d.id === selectedId) ?? drafts[0];
+  const [chatOpen, setChatOpen] = useState(false);
+  // After a delete, select the next draft in the list (or the previous one at the end).
+  const selectAfterDelete = (deletedId: string) => {
+    const i = drafts.findIndex((d) => d.id === deletedId);
+    const next = drafts[i + 1] ?? drafts[i - 1];
+    setParam({ draft: next ? next.id : null });
+  };
+  // With the chat open, the list narrows and the chat takes a third column on wide screens.
+  const cols = chatOpen
+    ? "lg:grid-cols-[minmax(15rem,18rem)_minmax(0,1fr)] xl:grid-cols-[minmax(15rem,17rem)_minmax(0,1fr)_minmax(18rem,22rem)]"
+    : "lg:grid-cols-[minmax(18rem,24rem)_1fr]";
   return (
-    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(18rem,24rem)_1fr]">
+    <div className={`grid grid-cols-1 items-start gap-4 ${cols}`}>
       <Panel className="overflow-clip lg:sticky lg:top-20">
         <h2 className="sr-only">Draft list</h2>
         <ScrollArea label={`Draft list, ${plural(drafts.length, "draft")}, A-Z`} maxHeight="calc(100dvh - 15rem)" className="rounded-card">
@@ -193,16 +220,23 @@ function Review({ drafts, itemById, itemSort, personByName, selectedId, setParam
       </Panel>
       {selected && (
         <DraftDetail key={selected.id} draft={selected} itemById={itemById} itemSort={itemSort} person={personByName.get(selected.person)}
-          onDirty={(v) => { dirty.current = v; }} />
+          onDirty={(v) => { dirty.current = v; }} onProposal={(v) => { proposal.current = v; }}
+          chatOpen={chatOpen} onToggleChat={() => setChatOpen((o) => !o)} onDeleted={() => selectAfterDelete(selected.id)} confirmLeave={confirmLeave} />
+      )}
+      {selected && chatOpen && (
+        <div className="lg:col-start-2 xl:sticky xl:top-20 xl:col-start-auto">
+          <ChatPanel key={selected.id} draft={selected} onClose={() => setChatOpen(false)} />
+        </div>
       )}
     </div>
   );
 }
 
-function Compare({ drafts, people, itemById, itemSort, params, setParam, dirty }: {
+function Compare({ drafts, people, itemById, itemSort, params, setParam, dirty, proposal, confirmLeave }: {
   drafts: Draft[]; people: Person[]; itemById: Map<string, Item>; itemSort: ItemSort; params: URLSearchParams;
-  setParam: (u: Record<string, string | null>) => void; dirty: React.MutableRefObject<boolean>;
-}) {
+  setParam: (u: Record<string, string | null>) => void;
+} & GuardProps) {
+  const [chatSide, setChatSide] = useState<"left" | "right" | null>(null);
   const [defLeft, defRight] = defaultPair(drafts, people);
   // Pin the default pair into the URL once, so later data changes never swap the
   // drafts on screen. It also makes the comparison shareable.
@@ -220,22 +254,36 @@ function Compare({ drafts, people, itemById, itemSort, params, setParam, dirty }
         <div key={side} className="min-w-0 space-y-3">
           <SelectField name={side} label={side === "left" ? "Left" : "Right"} value={d?.id ?? ""} options={options}
             onChange={(v) => setParam({ [side]: v })} />
-          {d ? <DraftDetail key={d.id} draft={d} itemById={itemById} itemSort={itemSort} person={personByName.get(d.person)} onDirty={(v) => { dirty.current = v; }} />
-            : <EmptyState title="Pick a draft to compare" />}
+          {d ? (
+            <>
+              <DraftDetail key={d.id} draft={d} itemById={itemById} itemSort={itemSort} person={personByName.get(d.person)}
+                onDirty={(v) => { dirty.current = v; }} onProposal={(v) => { proposal.current = v; }}
+                chatOpen={chatSide === side} onToggleChat={() => setChatSide((c) => (c === side ? null : side))}
+                onDeleted={() => setParam({ [side]: null })} confirmLeave={confirmLeave} />
+              {chatSide === side && <ChatPanel key={d.id} draft={d} onClose={() => setChatSide(null)} />}
+            </>
+          ) : <EmptyState title="Pick a draft to compare" />}
         </div>
       ))}
     </div>
   );
 }
 
-function DraftDetail({ draft, itemById, itemSort, person, onDirty }:
-  { draft: Draft; itemById: Map<string, Item>; itemSort: ItemSort; person?: Person; onDirty: (dirty: boolean) => void }) {
-  const { editDraft, approve, skip } = useData();
+function DraftDetail({ draft, itemById, itemSort, person, onDirty, onProposal, chatOpen, onToggleChat, onDeleted, confirmLeave }: {
+  draft: Draft; itemById: Map<string, Item>; itemSort: ItemSort; person?: Person; onDirty: (dirty: boolean) => void;
+  onProposal: (pending: boolean) => void; chatOpen: boolean; onToggleChat: () => void; onDeleted: () => void; confirmLeave: () => boolean;
+}) {
+  const { editDraft, approve, deleteDraft } = useData();
   const [editing, setEditing] = useState(false);
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
-  const [busy, setBusy] = useState<"save" | "approve" | "skip" | null>(null);
+  const [busy, setBusy] = useState<"save" | "approve" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [aiEdit, setAiEdit] = useState<{ selection: string } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const subjectId = useId();
   const bodyId = useId();
 
@@ -248,7 +296,28 @@ function DraftDetail({ draft, itemById, itemSort, person, onDirty }:
   const locked = draft.status !== "draft";
   const internal = person?.party_type?.toLowerCase() === "internal";
 
-  async function run(kind: "save" | "approve" | "skip", fn: () => Promise<unknown>) {
+  // Text selected inside the email body becomes the AI edit's focus (selected_text).
+  function openAiEdit() {
+    const sel = window.getSelection();
+    const inBody = sel && bodyRef.current && sel.anchorNode && bodyRef.current.contains(sel.anchorNode);
+    setAiEdit({ selection: inBody ? sel.toString().trim() : "" });
+  }
+
+  async function runDelete() {
+    setDeleting(true); setDeleteError(null);
+    try {
+      await deleteDraft(draft.id);
+      setConfirmDelete(false);
+      onProposal(false);
+      onDeleted();
+    } catch (e) {
+      setDeleteError((e as Error).message);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function run(kind: "save" | "approve", fn: () => Promise<unknown>) {
     setBusy(kind); setError(null);
     try { await fn(); if (kind === "save") setEditing(false); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   }
@@ -309,7 +378,7 @@ function DraftDetail({ draft, itemById, itemSort, person, onDirty }:
         ) : (
           <>
             <p className="font-medium text-ink">{draft.subject}</p>
-            <div className="whitespace-pre-wrap break-words rounded-input bg-surface-2 px-4 py-3 text-sm leading-relaxed text-ink-2">{draft.body}</div>
+            <div ref={bodyRef} className="whitespace-pre-wrap break-words rounded-input bg-surface-2 px-4 py-3 text-sm leading-relaxed text-ink-2">{draft.body}</div>
           </>
         )}
 
@@ -325,6 +394,9 @@ function DraftDetail({ draft, itemById, itemSort, person, onDirty }:
             <summary className={`cursor-pointer rounded-btn ${focusRing}`}>Why the AI text was replaced ({draft.generation_notes.length})</summary>
             <ul className="mt-1 list-inside list-disc space-y-0.5">{draft.generation_notes.map((n) => <li key={n}>{n}</li>)}</ul>
           </details>
+        )}
+        {aiEdit && !locked && (
+          <AiEditPanel draft={draft} initialSelection={aiEdit.selection} onClose={() => setAiEdit(null)} onPendingChange={onProposal} />
         )}
         {error && <InlineError message={error} onDismiss={() => setError(null)} />}
       </div>
@@ -351,16 +423,33 @@ function DraftDetail({ draft, itemById, itemSort, person, onDirty }:
               title={draft.validation.ok ? undefined : "Fix the issues above first"}>
               <CheckCircle size={16} weight="bold" aria-hidden="true" />{busy === "approve" ? "Approving…" : "Approve"}
             </Button>
-            <Button onClick={() => setEditing(true)} disabled={busy !== null}>
+            <Button onClick={() => setEditing(true)} disabled={busy !== null || aiEdit !== null}>
               <PencilSimple size={16} aria-hidden="true" />Edit
             </Button>
-            <Button variant="ghost" onClick={() => void run("skip", () => skip(draft.id))} disabled={busy !== null}>
-              {busy === "skip" ? "Skipping…" : "Skip"}
+            <Button onClick={openAiEdit} disabled={busy !== null || aiEdit !== null} aria-expanded={aiEdit !== null}>
+              <Sparkle size={16} aria-hidden="true" />AI edit
+            </Button>
+            <Button onClick={() => { if (!chatOpen || confirmLeave()) onToggleChat(); }} aria-pressed={chatOpen}
+              className={chatOpen ? "bg-surface-2" : ""}>
+              <ChatCircleDots size={16} aria-hidden="true" />AI
+            </Button>
+            <Button variant="danger" onClick={() => { setDeleteError(null); setConfirmDelete(true); }} disabled={busy !== null}>
+              <Trash size={16} aria-hidden="true" />Delete draft
             </Button>
             <span className="ml-auto text-xs text-muted">Approving does not send email.</span>
           </>
         )}
       </footer>
+      <ConfirmDialog open={confirmDelete} title={`Delete the draft to ${draft.person}?`} tone="danger"
+        confirmLabel="Delete draft" busyLabel="Deleting…" busy={deleting} error={deleteError}
+        onConfirm={() => void runDelete()} onCancel={() => setConfirmDelete(false)}>
+        <ul className="list-inside list-disc space-y-1">
+          <li>The draft is removed from the draft list.</li>
+          <li>No email is sent.</li>
+          <li>The {plural(draft.item_ids.length, "item")} stay overdue until marked received.</li>
+          <li>Pressing <span className="font-medium text-ink">Auto draft all</span> later can create this draft again.</li>
+        </ul>
+      </ConfirmDialog>
     </Panel>
   );
 }
