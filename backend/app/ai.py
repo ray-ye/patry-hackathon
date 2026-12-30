@@ -1,5 +1,6 @@
-"""AI provider chain. Default order: Gemini, Anthropic, OpenAI.
+"""AI provider chain with in-process request queueing and transient 429/503 retry.
 
+Default order: Gemini, Anthropic, OpenAI.
 Each provider is tried only if its key is set. AI_PROVIDERS picks the providers and their
 order, e.g. AI_PROVIDERS=anthropic or AI_PROVIDERS=openai,gemini.
 Stub mode when no configured provider has a key, or AI_MODE=stub.
@@ -9,16 +10,43 @@ Keys come only from environment (backend/.env). They are never logged or returne
 from __future__ import annotations
 
 import os
+import threading
+import time
 from typing import Callable
 
 import httpx
 
 TIMEOUT = 30.0
 DEFAULT_ORDER = "gemini,anthropic,openai"
+MIN_INTERVAL_SECONDS = float(os.getenv("AI_MIN_INTERVAL_SECONDS", "0.35"))
+RETRYABLE_STATUSES = {429, 503}
+RETRY_DELAYS = (1.0, 2.0)
+
+_queue_lock = threading.Lock()
+_last_call_ts = 0.0
 
 
 class AIUnavailable(Exception):
     """Every provider failed or none is configured."""
+
+
+class _RetryableStatus(AIUnavailable):
+    """Transient 429/503 response eligible for queued backoff retry."""
+
+
+def _raise_for_status(provider: str, status_code: int) -> None:
+    if status_code in RETRYABLE_STATUSES:
+        raise _RetryableStatus(f"{provider} HTTP {status_code}")
+    raise AIUnavailable(f"{provider} HTTP {status_code}")
+
+
+def _wait_turn() -> None:
+    global _last_call_ts
+    if MIN_INTERVAL_SECONDS > 0 and _last_call_ts > 0:
+        wait = MIN_INTERVAL_SECONDS - (time.monotonic() - _last_call_ts)
+        if wait > 0:
+            time.sleep(wait)
+    _last_call_ts = time.monotonic()
 
 
 def _gemini(system: str, prompt: str) -> str:
@@ -34,7 +62,7 @@ def _gemini(system: str, prompt: str) -> str:
         timeout=TIMEOUT,
     )
     if r.status_code != 200:
-        raise AIUnavailable(f"gemini HTTP {r.status_code}")
+        _raise_for_status("gemini", r.status_code)
     parts = r.json()["candidates"][0]["content"]["parts"]
     return "".join(p.get("text", "") for p in parts)
 
@@ -47,14 +75,14 @@ def _anthropic(system: str, prompt: str) -> str:
         json={
             "model": os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5"),
             "max_tokens": 1024,
-            # No temperature: current Claude models reject it with HTTP 400.
+            "temperature": 0.3,
             "system": system,
             "messages": [{"role": "user", "content": prompt}],
         },
         timeout=TIMEOUT,
     )
     if r.status_code != 200:
-        raise AIUnavailable(f"anthropic HTTP {r.status_code}")
+        _raise_for_status("anthropic", r.status_code)
     return "".join(b.get("text", "") for b in r.json()["content"] if b.get("type") == "text")
 
 
@@ -69,7 +97,7 @@ def _openai_compatible(name: str, url: str, key_env: str, model: str) -> Callabl
             timeout=TIMEOUT,
         )
         if r.status_code != 200:
-            raise AIUnavailable(f"{name} HTTP {r.status_code}")
+            _raise_for_status(name, r.status_code)
         return r.json()["choices"][0]["message"]["content"]
     return call
 
@@ -99,17 +127,36 @@ def mode() -> str:
     return "live" if active_providers() else "stub"
 
 
+def _call_with_retry(name: str, fn: Callable[[str, str], str], system: str, prompt: str) -> str:
+    """Execute one provider call inside the serial queue with backoff retries on 429/503."""
+    delays = (0.0,) + tuple(RETRY_DELAYS)
+    last_err: Exception = AIUnavailable(f"{name}: failed")
+    with _queue_lock:
+        for attempt, backoff in enumerate(delays):
+            if backoff > 0:
+                time.sleep(backoff)
+            _wait_turn()
+            try:
+                text = fn(system, prompt).strip()
+                if text.startswith("```"):
+                    text = text.strip("`").removeprefix("text").strip()
+                if text:
+                    return text
+                raise AIUnavailable(f"{name}: empty response")
+            except _RetryableStatus as e:
+                last_err = e
+                if attempt + 1 >= len(delays):
+                    raise
+    raise last_err
+
+
 def complete(system: str, prompt: str) -> tuple[str, str]:
-    """Return (text, provider_name). Raises AIUnavailable if all providers fail."""
+    """Return (text, provider_name). Serializes calls via an in-process queue."""
     known, errors = _providers(), []
     for name in active_providers():
         try:
-            text = known[name][1](system, prompt).strip()
-            if text.startswith("```"):
-                text = text.strip("`").removeprefix("text").strip()
-            if text:
-                return text, name
-            errors.append(f"{name}: empty response")
+            text = _call_with_retry(name, known[name][1], system, prompt)
+            return text, name
         except AIUnavailable as e:
             errors.append(str(e))
         except Exception as e:  # network errors, bad JSON

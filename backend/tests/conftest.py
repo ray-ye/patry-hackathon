@@ -91,9 +91,12 @@ def client(deterministic_env: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
 
     app = _load_backend_app()
     try:
-        from app import store
+        from app import ai, store
         from app.models import AppState
 
+        monkeypatch.setattr(ai, "MIN_INTERVAL_SECONDS", 0.0)
+        monkeypatch.setattr(ai, "RETRY_DELAYS", (0.0, 0.0))
+        monkeypatch.setattr(ai, "_last_call_ts", 0.0)
         monkeypatch.setattr(store, "DB_PATH", deterministic_env)
         monkeypatch.setattr(store, "_state", AppState())
     except Exception:

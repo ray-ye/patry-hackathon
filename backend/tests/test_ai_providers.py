@@ -24,6 +24,9 @@ class Resp:
 def env(monkeypatch):
     for k in KEYS + ["AI_PROVIDERS", "AI_MODE", "ANTHROPIC_MODEL", "OPENAI_MODEL"]:
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(ai, "MIN_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr(ai, "RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setattr(ai, "_last_call_ts", 0.0)
     return monkeypatch
 
 
@@ -99,3 +102,42 @@ def test_falls_through_to_next_provider_and_hides_keys(env):
         ai.complete("s", "p")
     assert "anthropic HTTP 500" in str(e.value) and "openai HTTP 500" in str(e.value)
     assert "secret" not in str(e.value)
+
+
+def test_retries_transient_429_and_503_then_succeeds(env):
+    env.setenv("GEMINI_API_KEY", "k-gem")
+    env.setenv("AI_PROVIDERS", "gemini")
+    statuses = iter([429, 503, 200])
+    calls = 0
+
+    def fake_post(url, headers, json, timeout):
+        nonlocal calls
+        calls += 1
+        code = next(statuses)
+        if code != 200:
+            return Resp(code, {})
+        return Resp(200, {"candidates": [{"content": {"parts": [{"text": "Recovered draft"}]}}]})
+
+    env.setattr(ai.httpx, "post", fake_post)
+    assert ai.complete("s", "p") == ("Recovered draft", "gemini")
+    assert calls == 3
+
+
+def test_queue_paces_back_to_back_requests(env):
+    env.setenv("GEMINI_API_KEY", "k-gem")
+    env.setenv("AI_PROVIDERS", "gemini")
+    env.setattr(ai, "MIN_INTERVAL_SECONDS", 0.35)
+
+    sleeps: list[float] = []
+    now = [100.0]
+    env.setattr(ai.time, "monotonic", lambda: now[0])
+    env.setattr(ai.time, "sleep", lambda sec: (sleeps.append(sec), now.__setitem__(0, now[0] + sec)))
+    env.setattr(
+        ai.httpx,
+        "post",
+        lambda url, **kw: Resp(200, {"candidates": [{"content": {"parts": [{"text": "OK"}]}}]}),
+    )
+
+    assert ai.complete("s", "p1") == ("OK", "gemini")
+    assert ai.complete("s", "p2") == ("OK", "gemini")
+    assert len(sleeps) == 1 and sleeps[0] == pytest.approx(0.35)

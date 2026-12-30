@@ -9,6 +9,7 @@ Draft status enum: draft | approved (legacy deprecated: skipped)
 Draft skip reason enum: missing_email | wait_stage | no_due_date | already_drafted | already_approved | already_skipped (already_skipped legacy only)
 Batch draft skip item reason enum: missing_email | wait | no_due_date | received | cancelled | archived | not_overdue | unknown_item
 Batch delete skip draft reason enum: approved | unknown_draft
+Flag resolve action enum: set_recipient_email | set_escalation_contact | set_due_date | correct_dates | confirm_dates
 Archive reason enum: received | cancelled | manual
 Contact source enum: excel | manual
 AI chat role enum: user | assistant
@@ -40,6 +41,7 @@ Mark received archives the item (`status = "Received"`, `stage = "received"`, `a
 Archived `received` (and `manual`) items can be recovered to `Open` via `POST /api/items/{item_id}/recover`; `cancelled` items cannot be recovered.
 Items with `inconsistent_dates` remain actionable and included in drafts alongside their flag.
 Contacts persist in SQLite (`contacts` table); edits to a Recipient or Escalation Contact immediately recompute flags, people grouping, and unapproved drafts.
+Resolvable data-quality flags can be resolved via `POST /api/flags/{flag_id}/resolve` with explicit Human 1 corrections (the system never guesses missing/wrong values). Resolved corrections persist in SQLite, recompute derived state, record an audit entry, leave `approved` drafts untouched (warning if stale), and never send email automatically. Undo of flag resolutions is a non-goal for the hackathon.
 AI draft edits and AI side chat return proposals only; nothing is saved until Project Manager applies the proposal, and validator runs on both proposed and applied text.
 
 Expected sample counts:
@@ -53,6 +55,7 @@ no_due_date 1, received 7, cancelled 1, not_overdue 9, archived 8.
 - No inbox or calendar integration.
 - No multi-user permissions or access control.
 - No `DELETE /api/contacts/{contact_id}` endpoint (edit/clear fields instead).
+- No undo for flag resolutions (edit via Contacts or re-upload the Excel register to reset).
 
 ## POST /api/import
 
@@ -769,6 +772,7 @@ All error responses return `{ "error": "human-readable message" }`:
   - Invalid or unreadable `.xlsx` upload, missing required sheets/columns, malformed JSON body.
   - Empty `item_ids` on `POST /api/drafts/batch` (`400` `{ "error": "Select at least one item to draft." }`).
   - Empty `draft_ids` on `POST /api/drafts/batch-delete` (`400` `{ "error": "Select at least one draft to delete." }`).
+  - Invalid flag resolution on `POST /api/flags/{flag_id}/resolve` (`400` `{ "error": "..." }` for invalid email/date, `due_date < requested_date` on `set_due_date`/`correct_dates`, escalation name without email, empty string, unsupported action, or non-resolvable flag).
   - Blank/invalid AI `instruction`, invalid AI chat `role`.
   - Invalid `sort_by` or `sort_dir` on `GET /api/items`.
   - Blank contact `name` or invalid email syntax on `POST /api/contacts` or `PATCH /api/contacts/{contact_id}`.
@@ -776,13 +780,15 @@ All error responses return `{ "error": "human-readable message" }`:
   - Unknown `item_id` (`POST /api/items/{id}/received`, `POST /api/items/{id}/recover`).
   - Unknown or already-deleted `draft_id` (`PATCH`, `DELETE`, `/approve`, `/ai-edit`, `/ai-chat`, legacy `/skip`).
   - Unknown `contact_id` (`PATCH /api/contacts/{contact_id}`).
+  - Unknown `flag_id` (`POST /api/flags/{flag_id}/resolve`).
 - `409`:
   - Action called before Excel register is imported (`"No register loaded yet. Upload the Excel file first."`).
   - Archiving an item that is already archived, received, or cancelled (`"Item OI-002 is already archived."`).
   - Recovering an item that is not archived (`"Item OI-001 is not archived."`) or is cancelled (`"Cancelled item OI-023 cannot be recovered."`).
   - Editing, AI-editing, AI-chatting, or deleting an `approved` draft (`"Cannot delete an approved draft."` / `"Cannot AI-edit a draft with status approved."`).
   - Approving a draft whose `validation.ok === false`.
-  - Duplicate non-null email on `POST /api/contacts` or `PATCH /api/contacts/{contact_id}`.
+  - Duplicate non-null email on `POST /api/contacts`, `PATCH /api/contacts/{contact_id}`, or `POST /api/flags/{flag_id}/resolve` (`set_recipient_email`).
+  - Already-resolved or stale `flag_id` on `POST /api/flags/{flag_id}/resolve` (`"Flag <flag_id> is already resolved or no longer active."`).
   - Duplicate draft conflict only if an explicit conflict prevents updating an existing draft; normal repeated `POST /api/drafts` calls succeed with `200`, `generated_count: 0`, and `skipped_people` populated.
 - `502` / `503`:
   - External AI provider error on draft generation (when fallback is unavailable), `POST /api/drafts/{draft_id}/ai-edit`, or `POST /api/drafts/{draft_id}/ai-chat`. Never modifies stored drafts and never crashes import or overdue board reads.
@@ -819,6 +825,7 @@ Hint event enum and required copy intent:
 - `first_delete_draft`: draft deleted; items stay overdue unless marked received/archived and can be re-drafted via Auto draft all. *(Replaces legacy `first_skip_draft`.)*
 - `first_batch_delete_drafts`: multiple unapproved drafts deleted in one action; approved drafts are protected and skipped, and items remain overdue until received/archived.
 - `first_flag_seen`: missing or inconsistent data is flagged instead of guessed.
+- `first_resolve_flag`: resolving a flag saves Human 1's correction, recomputes stages/flags, and updates draft eligibility without sending email.
 - `first_ai_edit`: AI proposed a revision from register facts; click Apply to save or Reject to discard.
 - `first_ai_chat`: AI side chat is scoped to this draft only; apply proposals explicitly to save.
 - `first_contact_edit`: contact saved to the database; flags, recipients, and CCs updated automatically.
@@ -886,23 +893,159 @@ Only apply proposals Project Manager approved in UI.
 
 ## Flags
 
-Flag shape:
+Flag shape (additive fields `id`, `resolvable`, `allowed_actions` are backwards-compatible):
 {
+  "id": "flag-missing_email-oi-019",
   "item_id": "OI-019",
   "person": "Felix Arsenault",
   "type": "missing_email",
-  "message": "No email address; cannot draft reminder."
+  "message": "No email address; cannot draft reminder.",
+  "resolvable": true,
+  "allowed_actions": ["set_recipient_email"]
 }
 
-Flag type enum:
-missing_email | missing_due_date | missing_escalation | inconsistent_dates | unknown_item
+Stable `flag_id` format (URL-safe, deterministic):
+- Item-scoped flags (`missing_email`, `missing_due_date`, `inconsistent_dates`): `flag-<type>-<item_id_lower>` (e.g., `flag-missing_email-oi-019`, `flag-missing_due_date-oi-020`, `flag-inconsistent_dates-oi-032`).
+- Contact/person-scoped flags (`missing_escalation`): `flag-missing_escalation-<person_slug>` (e.g., `flag-missing_escalation-omar-haddad`, `flag-missing_escalation-wesley-tan`, where `<person_slug>` is lowercase alphanumeric segments joined by `-`).
+- Informational `unknown_item` flags (Reply Inbox): `flag-unknown_item-<person_slug>-<index>`.
+
+Flag type enum (active):
+`missing_email | missing_due_date | missing_escalation | inconsistent_dates | unknown_item`
+
+Flag resolvability & action matrix:
+- `missing_email` (active, `resolvable: true`):
+  - Allowed action: `set_recipient_email` — required: `email` (valid email); optional: `note`.
+- `missing_escalation` (active, `resolvable: true`):
+  - Allowed action: `set_escalation_contact` — required: `email` (valid email; required even if `name` is provided); optional: `name`, `note`.
+- `missing_due_date` / `no_due_date` stage (active, `resolvable: true`):
+  - Allowed action: `set_due_date` — required: `due_date` (`YYYY-MM-DD`, must not be before `date_requested` when present); optional: `note`.
+- `inconsistent_dates` (active, `resolvable: true`):
+  - Allowed actions:
+    - `correct_dates` — required: at least one of `requested_date` or `due_date` (`YYYY-MM-DD`); resulting `due_date >= requested_date` must hold; optional: `note`.
+    - `confirm_dates` — required: `action` only; optional: `note` (e.g., `"Dates verified by Human 1."`). Keeps existing dates and clears the flag.
+- `unknown_item` (active only if Reply Inbox exists, `resolvable: false`, `allowed_actions: []`):
+  - Informational only in core contract; future/reserved mapping or dismissal with note if Reply Inbox is implemented.
+- Reserved / future flag types (not emitted by current contract/code; Frontend Agent must not invent UI behavior):
+  - `invalid_email` (future: `set_recipient_email`)
+  - `missing_requested_by` (future: `set_requested_by`)
+  - `mixed_requesters` (future: `select_sender`)
 
 Required sample flags:
-- Felix Arsenault OI-019 missing_email
-- Felix Arsenault OI-020 missing_due_date
-- Omar Haddad missing_escalation
-- Wesley Tan missing_escalation
-- Bianca Rossi OI-032 inconsistent_dates, due date before requested date
+- Felix Arsenault OI-019 `missing_email` (`flag-missing_email-oi-019`)
+- Felix Arsenault OI-020 `missing_due_date` (`flag-missing_due_date-oi-020`)
+- Omar Haddad `missing_escalation` (`flag-missing_escalation-omar-haddad`)
+- Wesley Tan `missing_escalation` (`flag-missing_escalation-wesley-tan`)
+- Bianca Rossi OI-032 `inconsistent_dates` (`flag-inconsistent_dates-oi-032`), due date before requested date
+
+## POST /api/flags/{flag_id}/resolve
+
+Allows Human 1 to resolve a resolvable data-quality flag by supplying missing data or correcting/confirming bad data. The system never guesses values and never sends email automatically.
+
+Request examples:
+
+Missing email:
+{
+  "action": "set_recipient_email",
+  "email": "person@example.com"
+}
+
+Missing escalation:
+{
+  "action": "set_escalation_contact",
+  "name": "Escalation Contact",
+  "email": "escalation@example.com"
+}
+
+Missing due date:
+{
+  "action": "set_due_date",
+  "due_date": "2027-01-15"
+}
+
+Inconsistent dates (correct):
+{
+  "action": "correct_dates",
+  "requested_date": "2026-12-01",
+  "due_date": "2026-12-11"
+}
+
+Inconsistent dates (confirm):
+{
+  "action": "confirm_dates",
+  "note": "Dates verified by Human 1."
+}
+
+Response (`200`):
+{
+  "resolved": true,
+  "flag_id": "flag-missing_email-oi-019",
+  "updated_item": { "...Item or null..." },
+  "updated_contact": { "...Contact or null..." },
+  "remaining_flags": [ /* Flag[] */ ],
+  "summary": { /* Summary */ },
+  "drafts_stale": true,
+  "stale_approved_draft_ids": [],
+  "warning": null,
+  "audit_entry": {
+    "id": "res-1",
+    "flag_id": "flag-missing_email-oi-019",
+    "flag_type": "missing_email",
+    "action": "set_recipient_email",
+    "item_id": "OI-019",
+    "person": "Felix Arsenault",
+    "old_value": { "email": null },
+    "new_value": { "email": "person@example.com" },
+    "resolved_at": "2026-12-29T00:00:00Z",
+    "note": null
+  },
+  "message": "Flag resolved."
+}
+
+Validation rules:
+- `action` must be in the flag's `allowed_actions` (`400` otherwise).
+- No empty or whitespace-only strings on required fields or any provided optional field (`400`).
+- `email` (recipient or escalation) must match valid email syntax (`^[^@\s]+@[^@\s]+\.[^@\s]+$`); duplicate recipient email belonging to another contact returns `409`.
+- `set_escalation_contact`: `email` is always required (including when `name` is provided).
+- `set_due_date` and `correct_dates`: valid `YYYY-MM-DD` date format; resulting `due_date` must not be before `requested_date` (when `requested_date` is present) — only `confirm_dates` allows keeping `due_date < requested_date`.
+- Resolving a non-resolvable flag (`resolvable: false`) returns `400`.
+
+Error codes:
+- `400` `{ "error": "..." }`: invalid correction, invalid email/date, `due_date < requested_date`, empty string, invalid action for flag type, or non-resolvable flag.
+- `404` `{ "error": "..." }`: unknown `flag_id` (not an active or previously resolved flag for the loaded register).
+- `409` `{ "error": "..." }`: flag already resolved or stale (no longer active), duplicate recipient email, or no register loaded.
+
+Persistence & re-import behavior:
+- Contact resolutions (`set_recipient_email`, `set_escalation_contact`) save to the SQLite `contacts` table with `source: "manual"` and survive refresh/restart.
+- Item resolutions (`set_due_date`, `correct_dates`, `confirm_dates`) and resolution `audit_entry` records persist in SQLite state and survive refresh/restart.
+- Re-importing Excel with `replace_contacts=false` (default) preserves `source: "manual"` contact resolutions while reloading register items from Excel; `replace_contacts=true` resets both contacts and items cleanly from the uploaded workbook.
+
+Recompute & draft behavior:
+- Immediately recomputes item `stage`, `days_overdue`, `people` grouping, escalation `cc`, `summary`, `remaining_flags`, and draft eligibility.
+- **Unapproved drafts**: flag resolution does **not** automatically trigger AI calls or send email; if an affected Recipient has an existing unapproved draft or newly changed draft eligibility/CC/stage/dates, returns `drafts_stale: true` so Human 1 can regenerate via **Auto draft all** (`POST /api/drafts`) or **Draft selected** (`POST /api/drafts/batch`).
+- **Approved drafts**: left completely untouched; if an affected Recipient has an `approved` draft, returns `drafts_stale: true`, lists its ID in `stale_approved_draft_ids`, and sets `warning` explaining the approved draft was not modified and may be stale.
+- Resolving `missing_email` makes the Recipient's actionable items eligible for **Draft selected** and **Auto draft all**.
+- Resolving `missing_escalation` updates `cc` in `GET /api/people` and applies to future/regenerated escalation drafts.
+- Resolving `missing_due_date` moves the item out of `no_due_date` into `reminder_1`, `reminder_2`, `escalate`, `wait`, or `not_overdue` per Settings.
+- Resolving `inconsistent_dates` (`correct_dates` or `confirm_dates`) removes the flag and keeps/makes the item draftable if actionable.
+
+Audit trail & undo:
+- Each resolution persists an `audit_entry` recording `flag_id`, `flag_type`, `action`, `item_id`, `person`, `old_value`, `new_value`, `resolved_at` (anchored to Settings `today` `"<today>T00:00:00Z"`), and optional `note`. Never stores secrets or API keys.
+- Undo of resolutions is a **non-goal** for the hackathon.
+
+Compatibility with existing endpoints:
+- Existing `PATCH /api/contacts/{contact_id}`, `POST /api/items/{item_id}/confirm-dates`, `POST /api/drafts`, `POST /api/drafts/batch`, and `POST /api/drafts/batch-delete` stay fully compatible and share the same SQLite state; if a flag is resolved via `PATCH /api/contacts/{contact_id}` or `/confirm-dates`, a subsequent `POST /api/flags/{flag_id}/resolve` returns `409` (already resolved/stale).
+
+Planned backend tests (for Backend Agent after approval):
+- Resolve `missing_email` removes flag, persists manual contact, and enables drafting (`POST /api/drafts` and `POST /api/drafts/batch`).
+- Resolve `missing_escalation` removes flag, persists Escalation Contact, and adds CC to regenerated escalation draft.
+- Resolve `missing_due_date` (`OI-020`) removes flag and recomputes stage (`reminder_1` / `not_overdue` based on date vs Settings `today`).
+- Correct `inconsistent_dates` (`OI-032`) updates dates, removes flag, and recomputes stage/days_overdue.
+- Confirm `inconsistent_dates` (`OI-032`) removes flag without changing dates and records audit note.
+- Invalid email, invalid date, `due_date < requested_date`, escalation name without email, or empty string returns `400` and leaves flag unchanged.
+- Unknown `flag_id` returns `404`.
+- Already-resolved or stale `flag_id` returns `409`.
+- Approved draft is left untouched while response returns `drafts_stale: true`, `stale_approved_draft_ids`, and `warning`.
+- Re-import with `replace_contacts=false` preserves resolved manual contacts while `replace_contacts=true` resets cleanly.
 
 ## Tricky cases
 
@@ -921,6 +1064,12 @@ Required sample flags:
 - Selected-item batch draft overlapping an existing `approved` draft -> leaves the `approved` draft untouched and creates a new unapproved draft for the selected items with a `generation_notes` note explaining an approved draft already exists.
 - Selected-item batch draft with empty `item_ids: []` -> returns `400` `{ "error": "..." }`.
 - Batch delete drafts (`POST /api/drafts/batch-delete`) with `["draft-daniel-cho", "draft-daniel-cho", "draft-avery-stone", "draft-missing"]` where Avery is `approved` -> dedupes Daniel Cho, deletes Daniel Cho (`deleted_count: 1`), skips Avery (`reason: "approved"`) and `draft-missing` (`reason: "unknown_draft"`, `skipped_count: 2`); subsequent `POST /api/drafts` or `POST /api/drafts/batch` can regenerate Daniel Cho's draft; empty `draft_ids: []` returns `400` `{ "error": "..." }`.
+- Resolve flags (`POST /api/flags/{flag_id}/resolve`):
+  - Resolving `flag-missing_email-oi-019` (Felix Arsenault) with a valid email clears `missing_email`, persists manual contact in SQLite, returns `drafts_stale: true`, and makes `OI-019` draftable via **Draft selected** and **Auto draft all**.
+  - Resolving `flag-missing_escalation-omar-haddad` with Escalation Contact name + email clears `missing_escalation` and adds CC when Omar's escalation draft is regenerated; if Omar's draft is already `approved`, leaves it untouched and returns `stale_approved_draft_ids` + `warning`.
+  - Resolving `flag-missing_due_date-oi-020` with `"2026-12-20"` moves `OI-020` from `no_due_date` to `reminder_1` (or `"2027-01-15"` -> `not_overdue`) and updates `summary`.
+  - Resolving `flag-inconsistent_dates-oi-032` with `correct_dates` updates dates and removes the flag; `confirm_dates` removes the flag without changing dates.
+  - Re-resolving an already-resolved flag returns `409`; invalid email/date or `due_date < requested_date` returns `400` leaving the flag active.
 - Delete draft -> `DELETE /api/drafts/draft-daniel-cho` removes Daniel Cho's draft while `OI-009` remains overdue; pressing Auto draft all again regenerates Daniel Cho's draft (`generated_count: 1`). Deleting an `approved` draft returns `409`; deleting an already-deleted draft returns `404`.
 - AI edit & AI side chat -> asking AI to invent a deadline (e.g., "tell them it's due Friday") returns `validation.ok: false` with errors and never modifies the stored draft unless valid text is applied via `PATCH /api/drafts/{draft_id}`. Calling `/ai-edit` or `/ai-chat` on an `approved` draft returns `409`.
 - Contacts DB edit -> adding an email for Felix Arsenault via `PATCH /api/contacts/{id}` clears his `missing_email` flag and allows Auto draft all to create his draft; adding an Escalation Contact email for Omar Haddad clears `missing_escalation` and updates his unapproved draft CC. Re-uploading Excel with default `replace_contacts=false` preserves those manual contact edits.
@@ -940,6 +1089,7 @@ Required sample flags:
 - Implement `POST /api/items/{item_id}/recover` restoring `received`/`manual` archived items to `Open` (`date_received = null`, stage recomputed, summary updated, no auto-drafting) and blocking non-archived or `cancelled` items with `409`.
 - Implement backend-driven sorting on `GET /api/items` (`sort_by`, `sort_dir`, default `archived_at desc` when `include_archived=true`, `null`s last, stable `id asc` tie-breaker, `400`/`422` on invalid params).
 - Keep `POST /api/drafts` idempotent across repeated calls (`generated_count`, `skipped_count`, `skipped_people`, `drafts`), implement `POST /api/drafts/batch` with contact grouping (email fallback name+organisation), project-aware facts/validator checks, `skipped_items` partial success, unapproved replacement vs approved preservation, and `400` on empty selection, keep `archived`/`archived_at`/`archive_reason`/`date_received` persisted, and do not add backend endpoints or tables for first-time UI hints.
+- Implement `POST /api/flags/{flag_id}/resolve` with stable `flag_id`, `resolvable` and `allowed_actions` on flags, strict `400`/`404`/`409` validation, SQLite persistence + audit trail, immediate recompute of items/people/summary/flags, `drafts_stale` + approved-draft preservation warning, and zero guessing or email sending.
 - Never send real email; never leak secrets or API keys in responses or AI chat outputs.
 
 ### Frontend Agent
@@ -949,5 +1099,6 @@ Required sample flags:
 - Add **AI edit** and per-draft **AI side chat** panel (`POST /api/drafts/{draft_id}/ai-edit` and `POST /api/drafts/{draft_id}/ai-chat`) with client-managed chat history per draft, starter prompts, loading/error states, validation error display, explicit **Apply** (`PATCH /api/drafts/{draft_id}`) / **Reject** buttons, and unsaved-proposal close warning.
 - Add **Contacts** view (`GET /api/contacts`, `POST /api/contacts`, `PATCH /api/contacts/{contact_id}`) for editing Recipient email and Escalation Contact fields with Save/Cancel, validation error states, and live refresh of Flags, People, Drafts, and Summary.
 - In **Archive** view, use backend-driven sorting (`GET /api/items?include_archived=true&sort_by=...&sort_dir=...`) with clickable headers/dropdown, direction indicator, and **Recover** button (`POST /api/items/{item_id}/recover`) with confirmation, preserving current sort/search state and disabling recovery on `cancelled` items.
-- Implement first-time hints strictly on the client using `localStorage` key `chaseboard_seen_hints_v1`, bottom-right non-blocking layout, updated event triggers (including `first_delete_draft`, `first_ai_edit`, `first_ai_chat`, `first_contact_edit`, `first_recover_archived`), and `?reset_hints=1` reset support.
+- On **Flags** view, add a **Resolve** button on every `resolvable: true` flag (show non-resolvable helper text with no fake button when `resolvable: false`), opening a prefilled modal/drawer calling `POST /api/flags/{flag_id}/resolve`, handling `missing_email`, `missing_escalation`, `missing_due_date`, and `inconsistent_dates` (both correct and confirm), showing inline validation/API errors without losing input, refreshing flags/items/summary/drafts/contacts on success, surfacing `drafts_stale` / approved-draft warning prompts, and triggering `first_resolve_flag` hint.
+- Implement first-time hints strictly on the client using `localStorage` key `chaseboard_seen_hints_v1`, bottom-right non-blocking layout, updated event triggers (including `first_delete_draft`, `first_batch_draft`, `first_batch_delete_drafts`, `first_resolve_flag`, `first_ai_edit`, `first_ai_chat`, `first_contact_edit`, `first_recover_archived`), and `?reset_hints=1` reset support.
 - Show clear visual confirmation that approving a draft saves approval only and never sends email.
