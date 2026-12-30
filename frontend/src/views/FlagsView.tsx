@@ -103,7 +103,7 @@ export function FlagsView() {
  * items; approved drafts are always left untouched) or to open Email Drafts.
  */
 function StalePrompt({ res, onDismiss }: { res: ResolveFlagResult; onDismiss: () => void }) {
-  const { items, people, batchDraft } = useData();
+  const { items, people, drafts, batchDraft } = useData();
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +112,9 @@ function StalePrompt({ res, onDismiss }: { res: ResolveFlagResult; onDismiss: ()
   const actionable = items.filter((i) => i.owed_by === name && EMAIL_STAGES.includes(i.stage)).map((i) => i.id);
   const reason = !person?.email ? "No email address on file yet" : actionable.length === 0 ? "No items to chase right now" : undefined;
   const onlyApproved = res.stale_approved_draft_ids.length > 0;
+  // Redraft only replaces an existing unapproved draft; with only an approved one it
+  // would create a second draft, so the button is hidden then.
+  const hasUnapproved = drafts.some((d) => d.person === name && d.status === "draft");
 
   async function redraft() {
     setBusy(true); setError(null);
@@ -124,23 +127,25 @@ function StalePrompt({ res, onDismiss }: { res: ResolveFlagResult; onDismiss: ()
       <div className="min-w-0 flex-1 space-y-2">
         <p className="text-ink">
           <span className="font-medium">Drafts for {name} may be out of date.</span>{" "}
-          {done ? "Unapproved draft redrafted. Review it in Email Drafts." : "Redraft to pick up the correction. Nothing is sent."}
+          {done ? "Unapproved draft redrafted. Review it in Email Drafts."
+            : hasUnapproved ? "Redraft to pick up the correction. Nothing is sent."
+            : "Review them in Email Drafts. Nothing is sent."}
         </p>
         {res.warning && <p className="text-ink-2">{res.warning}</p>}
         {onlyApproved && !res.warning && <p className="text-ink-2">An approved draft was not changed and may be out of date.</p>}
         {error && <p role="alert" className="text-danger">{error}</p>}
         <div className="flex flex-wrap items-center gap-2">
-          {!done && (
+          {!done && hasUnapproved && (
             <Button size="sm" variant="primary" onClick={() => void redraft()} disabled={busy || Boolean(reason)} aria-busy={busy} title={reason}
               aria-label={reason ? `Redraft unapproved draft for ${name} unavailable: ${reason}` : `Redraft unapproved draft for ${name}`}>
               {busy ? "Redrafting…" : "Redraft unapproved"}
             </Button>
           )}
           <Link to="/drafts" className={buttonClass("secondary", "sm")}>Email Drafts<ArrowRight size={14} aria-hidden="true" /></Link>
-          {reason && !done && <span className="text-xs text-muted">{reason}.</span>}
+          {reason && !done && hasUnapproved && <span className="text-xs text-muted">{reason}.</span>}
         </div>
       </div>
-      <button type="button" onClick={onDismiss} aria-label="Dismiss" className={`-m-1 rounded-btn p-1 text-muted hover:text-ink ${focusRing}`}>
+      <button type="button" onClick={onDismiss} aria-label="Dismiss out-of-date drafts notice" className={`-m-1 rounded-btn p-1 text-muted hover:text-ink ${focusRing}`}>
         <X size={16} aria-hidden="true" />
       </button>
     </div>

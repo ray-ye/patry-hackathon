@@ -9,7 +9,7 @@ import { Button, FlagBadge, InlineError } from "./ui";
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-type Field = "email" | "name" | "due_date" | "requested_date" | "note";
+type Field = "email" | "name" | "due_date" | "requested_date";
 type Values = Record<Field, string>;
 type Errors = Partial<Record<Field, string>>;
 
@@ -74,7 +74,7 @@ function ResolveForm({ flag, item, titleId, dialog, onClose, onResolved }: {
   const can = (a: FlagAction) => flag.allowed_actions.includes(a);
   const [contact, setContact] = useState<Contact | null>(null);
   const [values, setValues] = useState<Values>({
-    email: "", name: "", note: "",
+    email: "", name: "",
     // Inconsistent dates: start from the item's current (known) dates.
     requested_date: flag.type === "inconsistent_dates" ? item?.date_requested ?? "" : "",
     due_date: flag.type === "inconsistent_dates" ? item?.due_date ?? "" : "",
@@ -105,7 +105,7 @@ function ResolveForm({ flag, item, titleId, dialog, onClose, onResolved }: {
     return () => { live = false; };
   }, [flag.type, flag.person]);
 
-  const set = (f: Field) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+  const set = (f: Field) => (e: React.ChangeEvent<HTMLInputElement>) => {
     const v = e.target.value;
     setValues((x) => ({ ...x, [f]: v }));
     if (errors[f]) setErrors((x) => ({ ...x, [f]: undefined }));
@@ -138,13 +138,12 @@ function ResolveForm({ flag, item, titleId, dialog, onClose, onResolved }: {
   }
 
   function payloadFor(action: FlagAction): ResolveFlagPayload {
-    const note = opt(values.note);
     switch (action) {
-      case "set_recipient_email": return { action, email: values.email.trim(), note };
-      case "set_escalation_contact": return { action, email: values.email.trim(), name: opt(values.name), note };
-      case "set_due_date": return { action, due_date: values.due_date, note };
-      case "correct_dates": return { action, requested_date: values.requested_date || undefined, due_date: values.due_date || undefined, note };
-      case "confirm_dates": return { action, note };
+      case "set_recipient_email": return { action, email: values.email.trim() };
+      case "set_escalation_contact": return { action, email: values.email.trim(), name: opt(values.name) };
+      case "set_due_date": return { action, due_date: values.due_date };
+      case "correct_dates": return { action, requested_date: values.requested_date || undefined, due_date: values.due_date || undefined };
+      case "confirm_dates": return { action };
     }
   }
 
@@ -231,8 +230,6 @@ function ResolveForm({ flag, item, titleId, dialog, onClose, onResolved }: {
           </div>
         </>}
 
-        {field("note", can("confirm_dates") ? "Note (optional, saved with either action)" : "Note (optional)",
-          <textarea rows={2} value={values.note} onChange={set("note")} placeholder={can("confirm_dates") ? "e.g. Dates verified with the requester." : ""} {...aria("note")} />)}
       </fieldset>
 
       {serverError && <InlineError message={serverError} onDismiss={() => setServerError(null)} />}
