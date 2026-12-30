@@ -93,6 +93,27 @@ def test_ai_edit_live_invalid_proposal_returns_validation_errors_without_saving(
     assert stored["body"] == avery["body"]
 
 
+def test_ai_edit_unparseable_reply_returns_503_and_keeps_draft(
+    imported_sample, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cut-off or non-JSON reply must never become a proposed (approvable) email body."""
+    client, _ = imported_sample
+    drafts = _drafts_by_person(client)
+    avery = drafts["Avery Stone"]
+
+    from app import ai
+
+    monkeypatch.setattr(ai, "mode", lambda: "live")
+    # The reply ends mid-JSON, as when the model hits max_tokens.
+    cut_off = '{"proposed_subject": "Overdue items", "proposed_body": "Dear Avery, OI-001 was due December 7, 2026.'
+    monkeypatch.setattr(ai, "complete", lambda system, prompt: (cut_off, "fake_provider"))
+
+    resp = client.post(f"/api/drafts/{avery['id']}/ai-edit", json={"instruction": "Make it shorter."})
+    assert_error_shape(resp, expected_status={502, 503})
+    stored = {d["id"]: d for d in client.get("/api/drafts").json()["drafts"]}[avery["id"]]
+    assert stored["body"] == avery["body"]
+
+
 def test_ai_edit_provider_failure_returns_503_and_keeps_draft(
     imported_sample, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -185,6 +206,29 @@ def test_ai_chat_stateless_proposal_and_apply_flow(imported_sample) -> None:
     assert patch.status_code == 200
     assert patch.json()["body"] == chat["proposed_body"]
     assert patch.json()["validation"]["ok"] is True
+
+
+def test_ai_chat_unparseable_reply_returns_503_and_keeps_draft(
+    imported_sample, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Same rule as AI edit: a cut-off or non-JSON reply is never offered as a draft body."""
+    client, _ = imported_sample
+    drafts = _drafts_by_person(client)
+    avery = drafts["Avery Stone"]
+
+    from app import ai
+
+    monkeypatch.setattr(ai, "mode", lambda: "live")
+    cut_off = '{"assistant_message": "Done.", "proposed_body": "Dear Avery, OI-001 was due December 7, 2026.'
+    monkeypatch.setattr(ai, "complete", lambda system, prompt: (cut_off, "fake_provider"))
+
+    resp = client.post(
+        f"/api/drafts/{avery['id']}/ai-chat",
+        json={"messages": [], "instruction": "Make it shorter."},
+    )
+    assert_error_shape(resp, expected_status={502, 503})
+    stored = {d["id"]: d for d in client.get("/api/drafts").json()["drafts"]}[avery["id"]]
+    assert stored["body"] == avery["body"]
 
 
 def test_ai_chat_guards_invalid_role_blank_approved_and_outage(

@@ -322,14 +322,13 @@ def ai_edit_draft(
         }
         raw_text, provider = ai.complete(AI_EDIT_SYSTEM_PROMPT, json.dumps(payload, indent=2))
         parsed = _parse_json_reply(raw_text)
-        if parsed and isinstance(parsed.get("proposed_body"), str) and parsed["proposed_body"].strip():
-            proposed_subject = str(parsed.get("proposed_subject") or draft.subject).strip()
-            proposed_body = parsed["proposed_body"].strip()
-            change_summary = str(parsed.get("change_summary") or "Revised draft per instruction.").strip()
-        else:
-            proposed_subject = draft.subject
-            proposed_body = raw_text.strip()
-            change_summary = "Revised draft per instruction."
+        if not (parsed and isinstance(parsed.get("proposed_body"), str) and parsed["proposed_body"].strip()):
+            # Never use unparsed AI output as an email body: it can carry every fact
+            # (so it passes validation) while being raw JSON or a cut-off reply.
+            raise ai.AIUnavailable(f"{provider}: AI edit reply was not valid JSON")
+        proposed_subject = str(parsed.get("proposed_subject") or draft.subject).strip()
+        proposed_body = parsed["proposed_body"].strip()
+        change_summary = str(parsed.get("change_summary") or "Revised draft per instruction.").strip()
         source = "ai"
 
     candidate = draft.model_copy(update={"subject": proposed_subject, "body": proposed_body})
@@ -387,10 +386,8 @@ def ai_chat_draft(
             )
             change_summary = str(parsed.get("change_summary") or "Revised draft in chat.").strip()
         else:
-            proposed_subject = draft.subject
-            proposed_body = raw_text.strip()
-            change_summary = "Revised draft in chat."
-            assistant_message = "I prepared an updated draft for your review."
+            # Same rule as AI edit: unparsed AI output is never offered as a draft body.
+            raise ai.AIUnavailable(f"{provider}: AI chat reply was not valid JSON")
         source = "ai"
 
     if proposed_body is not None:
