@@ -68,14 +68,14 @@ def _gemini(system: str, prompt: str) -> str:
 
 
 def _anthropic(system: str, prompt: str) -> str:
-    """Anthropic Messages API. System prompt is a top-level field; max_tokens is required."""
+    """Anthropic Messages API. System prompt is a top-level field; max_tokens is required.
+    No temperature: current Claude models reject it with HTTP 400."""
     r = httpx.post(
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"},
         json={
             "model": os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5"),
             "max_tokens": 1024,
-            "temperature": 0.3,
             "system": system,
             "messages": [{"role": "user", "content": prompt}],
         },
