@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import ai  # noqa: E402
 
-KEYS = ["GEMINI_API_KEY", "GROQ_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+KEYS = ["GEMINI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
 
 
 class Resp:
@@ -29,6 +29,13 @@ def env(monkeypatch):
 
 def test_no_keys_is_stub(env):
     assert ai.active_providers() == [] and ai.mode() == "stub"
+
+
+def test_groq_provider_is_not_supported(env):
+    env.setenv("GROQ_API_KEY", "k-groq")
+    env.setenv("AI_PROVIDERS", "groq")
+    assert ai.active_providers() == []
+    assert ai.mode() == "stub"
 
 
 def test_order_and_filter(env):
