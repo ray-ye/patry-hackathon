@@ -16,6 +16,10 @@ export const fmtNum = (n: number) => numFmt.format(n);
 export const plural = (n: number, one: string, many = `${one}s`) => `${fmtNum(n)} ${n === 1 ? one : many}`;
 
 export const OVERDUE_STAGES: Stage[] = ["escalate", "reminder_2", "reminder_1", "wait"];
+/** Stages with a solid color of their own (see --stage-* in index.css). */
+export const COLORED_STAGES: readonly Stage[] = OVERDUE_STAGES;
+export const stageColor = (s: Stage) => `var(--stage-${s})`;
+export const stageInk = (s: Stage) => `var(--stage-${s}-ink)`;
 export const EMAIL_STAGES: Stage[] = ["escalate", "reminder_2", "reminder_1"];
 export const STAGE_RANK: Record<Stage, number> = {
   escalate: 0, reminder_2: 1, reminder_1: 2, wait: 3, no_due_date: 4, not_overdue: 5, received: 6, cancelled: 7,
@@ -49,3 +53,19 @@ export const ARCHIVE_LABEL: Record<ArchiveReason, string> = { received: "Receive
 export const PROVIDER_LABEL: Record<string, string> = {
   gemini: "Gemini", groq: "Groq", anthropic: "Claude Haiku", openai: "OpenAI",
 };
+
+/** Natural, case-insensitive A-Z: "Project 2" sorts before "Project 10". */
+const collator = new Intl.Collator("en-CA", { numeric: true, sensitivity: "base" });
+export const natCmp = (a: string, b: string) => collator.compare(a, b);
+
+/** High first. Unknown or blank priorities sort last (rank undefined). */
+export const PRIORITY_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 };
+export const priorityRank = (p: string | null | undefined) => (p ? PRIORITY_RANK[p.trim().toLowerCase()] : undefined);
+
+/** Compare two optional values with blanks last; ties fall through to 0. */
+export function blanksLast<T>(a: T | null | undefined, b: T | null | undefined, cmp: (x: T, y: T) => number) {
+  const na = a === null || a === undefined || a === "";
+  const nb = b === null || b === undefined || b === "";
+  if (na || nb) return na === nb ? 0 : na ? 1 : -1;
+  return cmp(a as T, b as T);
+}

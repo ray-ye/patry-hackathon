@@ -1,7 +1,7 @@
 import { Robot, Warning, WarningCircle, X } from "@phosphor-icons/react";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import type { Draft, FlagType, Stage } from "../api";
-import { FLAG_LABEL, PROVIDER_LABEL, STAGE_LABEL } from "../lib/format";
+import { COLORED_STAGES, FLAG_LABEL, PROVIDER_LABEL, STAGE_LABEL, stageColor, stageInk } from "../lib/format";
 
 export const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
@@ -45,14 +45,21 @@ export function Button({ variant = "secondary", size = "md", className = "", chi
   );
 }
 
+/** Stage name on its stage color. The four chase stages are solid; the rest stay quiet. */
 export function StageBadge({ stage }: { stage: Stage }) {
+  const solid = COLORED_STAGES.includes(stage);
   return (
     <span
-      style={{ background: `var(--st-${stage}-bg)`, color: `var(--st-${stage}-fg)` }}
-      className={`inline-flex items-center whitespace-nowrap rounded-badge px-2 py-0.5 text-xs font-medium ${stage === "not_overdue" ? "border border-line" : ""}`}>
+      style={solid ? { background: stageColor(stage), color: stageInk(stage) } : { background: `var(--st-${stage}-bg)`, color: `var(--st-${stage}-fg)` }}
+      className={`inline-flex items-center whitespace-nowrap rounded-badge px-2 py-0.5 text-xs font-semibold ${stage === "not_overdue" ? "border border-line" : ""}`}>
       {STAGE_LABEL[stage]}
     </span>
   );
+}
+
+/** Small square in a stage color, always shown next to the stage name. */
+export function StageSwatch({ stage }: { stage: Stage }) {
+  return <span aria-hidden="true" className="inline-block size-2.5 shrink-0 rounded-[3px]" style={{ background: stageColor(stage) }} />;
 }
 
 export function FlagBadge({ type }: { type: FlagType }) {
@@ -176,12 +183,46 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
 export function SelectField({ label, value, onChange, options, name }:
   { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; name: string }) {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-2 rounded-input border border-line bg-surface py-1 pl-3 pr-1 text-sm transition-[border-color] duration-150 hover:border-line-strong focus-within:outline-2 focus-within:outline-accent">
+    <label className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-input border border-line bg-surface py-1 pl-3 pr-1 text-sm transition-[border-color] duration-150 hover:border-line-strong focus-within:outline-2 focus-within:outline-accent">
       <span className="whitespace-nowrap text-muted">{label}</span>
       <select name={name} value={value} onChange={(e) => onChange(e.target.value)} autoComplete="off"
-        className="max-w-[16rem] cursor-pointer truncate rounded-input bg-transparent py-1 pr-1 text-ink outline-none">
+        className="min-w-0 max-w-[16rem] cursor-pointer truncate rounded-input bg-transparent py-1 pr-1 text-ink outline-none">
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     </label>
+  );
+}
+
+/**
+ * Vertical scroll region. Keyboard reachable (it takes focus and scrolls with the
+ * arrow keys), named for screen readers, and shows a bottom fade while more
+ * content sits below. The fade is only a cue; the native scrollbar stays.
+ */
+export function ScrollArea({ label, className = "", maxHeight, fade = "surface", children }:
+  { label: string; className?: string; maxHeight: string; fade?: "surface" | "canvas"; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const check = useCallback(() => {
+    const el = ref.current;
+    if (el) setMore(el.scrollHeight - el.scrollTop - el.clientHeight > 2);
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    for (const child of Array.from(el.children)) ro.observe(child);
+    return () => ro.disconnect();
+  }, [check, children]);
+  return (
+    <div className="relative">
+      <div ref={ref} role="region" aria-label={label} tabIndex={0} onScroll={check}
+        className={`relative overflow-y-auto overscroll-contain [scrollbar-gutter:stable] ${focusRing} ${className}`} style={{ maxHeight }}>
+        {children}
+      </div>
+      <div aria-hidden="true"
+        className={`pointer-events-none absolute inset-x-0 bottom-0 h-6 rounded-b-[inherit] bg-gradient-to-t ${fade === "canvas" ? "from-canvas" : "from-surface"} to-transparent transition-[opacity] duration-150 ${more ? "opacity-100" : "opacity-0"}`} />
+    </div>
   );
 }

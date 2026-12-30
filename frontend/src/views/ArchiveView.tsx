@@ -57,7 +57,8 @@ export function ArchiveView() {
       ) : rows && shown.length === 0 ? (
         <EmptyState title="Nothing matches your search" action={<Button onClick={() => setQ("")}>Clear search</Button>} />
       ) : rows && (
-        <Panel className="overflow-x-auto">
+        <Panel className="overflow-clip">
+          <div role="region" aria-label={`Archived items, ${plural(shown.length, "item")}`} tabIndex={0} className={`relative overflow-x-auto ${focusRing}`}>
           <table className="w-full min-w-[860px] text-sm">
             <thead className="bg-surface-2 text-left text-xs text-muted">
               <tr>
@@ -72,8 +73,8 @@ export function ArchiveView() {
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {shown.map((i) => (
-                <tr key={i.id}>
+              {shown.map((i, n) => (
+                <tr key={`${i.id}-${n}`}>
                   <td className="px-4 py-3 font-mono text-xs text-muted" translate="no">{i.id}</td>
                   <td className="whitespace-nowrap px-2 py-3 text-ink-2">{i.project}</td>
                   <td className="max-w-[22rem] px-2 py-3 font-medium text-ink">{i.item}</td>
@@ -91,6 +92,7 @@ export function ArchiveView() {
               ))}
             </tbody>
           </table>
+          </div>
         </Panel>
       )}
     </div>

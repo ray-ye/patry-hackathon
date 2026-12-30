@@ -1,5 +1,5 @@
 import {
-  Archive, ClockCountdown, EnvelopeSimple, Flag, ListChecks, Moon, SidebarSimple, SquaresFour, Sun,
+  AddressBook, Archive, ClockCountdown, EnvelopeSimple, Flag, ListChecks, Moon, SidebarSimple, SquaresFour, Sun,
   type Icon,
 } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
@@ -86,6 +86,7 @@ function Sidebar({ collapsed, overlay, onToggle, mode, onToggleMode }:
     { heading: "Review", items: [
       { to: "/flags", label: "Flags", icon: Flag, count: ready && flags.length ? flags.length : undefined },
       { to: "/archive", label: "Archive", icon: Archive },
+      { to: "/contacts", label: "Contacts", icon: AddressBook },
     ] },
   ];
 
@@ -172,7 +173,7 @@ function Tooltip({ text }: { text: string }) {
   );
 }
 
-const VIEW_TITLES: Record<string, string> = { "": "Overview", overdue: "Overdue", drafts: "Email Drafts", flags: "Flags", archive: "Archive" };
+const VIEW_TITLES: Record<string, string> = { "": "Overview", overdue: "Overdue", drafts: "Email Drafts", flags: "Flags", archive: "Archive", contacts: "Contacts" };
 
 function Header() {
   const { pathname } = useLocation();

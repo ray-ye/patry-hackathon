@@ -9,13 +9,11 @@ import { Shell } from "./layout/Shell";
 import { DataProvider } from "./state/data";
 import { HintsProvider } from "./state/hints";
 import { ArchiveView } from "./views/ArchiveView";
+import { ContactsView } from "./views/ContactsView";
 import { DraftsView } from "./views/DraftsView";
 import { FlagsView } from "./views/FlagsView";
 import { OverdueView } from "./views/OverdueView";
 import { OverviewView } from "./views/OverviewView";
-
-// Old prototype skin prefixes. Any link that still uses one lands on the Overview.
-const LEGACY_PREFIXES = ["intercom", "ibm", "mastercard"];
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -29,7 +27,8 @@ createRoot(document.getElementById("root")!).render(
               <Route path="drafts" element={<DraftsView />} />
               <Route path="flags" element={<FlagsView />} />
               <Route path="archive" element={<ArchiveView />} />
-              {LEGACY_PREFIXES.map((p) => <Route key={p} path={`${p}/*`} element={<Navigate to="/" replace />} />)}
+              <Route path="contacts" element={<ContactsView />} />
+              {/* One catch-all: any unknown path, old bookmarks included, lands on the Overview. */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>

@@ -86,26 +86,24 @@
   --sh-lift: 0 6px 18px rgb(60 44 30 / 0.10);
   --sh-float: 0 12px 32px rgb(60 44 30 / 0.14);
 
-  /* Chart colors: dark-shade pastels. Each passes 4:1 or better on --surface. */
-  /* Urgency, most to least: escalate > firm > friendly > waiting. */
-  --chart-escalate: #a8433f;
-  --chart-reminder_2: #b5612b;
-  --chart-reminder_1: #9a7a22;
-  --chart-wait: #62786f;
-  /* Overdue age, calm to urgent. */
-  --chart-age-1: #3f7186;
-  --chart-age-2: #9a7a22;
-  --chart-age-3: #b5612b;
-  --chart-age-4: #a8433f;
-  /* Projects: categorical, no urgency meaning. Cycles after 8. */
-  --chart-cat-1: #3d7a78;
-  --chart-cat-2: #7a5a88;
-  --chart-cat-3: #5f7a3a;
-  --chart-cat-4: #4f6596;
-  --chart-cat-5: #a0566a;
-  --chart-cat-6: #8a6a3f;
-  --chart-cat-7: #5a6b7a;
-  --chart-cat-8: #8f5a3c;
+  /* Stage colors: solid, one per stage, used for every stage mark (badges, charts,
+     headers). Reserved for stages; only red is shared, with errors. Text on each
+     *-ink pair passes WCAG AA 4.5:1. */
+  --stage-escalate: #da1e28;   --stage-escalate-ink: #ffffff;
+  --stage-reminder_2: #ea6a0a; --stage-reminder_2-ink: #111111;
+  --stage-reminder_1: #2563eb; --stage-reminder_1-ink: #ffffff;
+  --stage-wait: #6b7280;       --stage-wait-ink: #ffffff;
+
+  /* Project donut: 7 rich (not neon) colors, none of them a stage color, plus a
+     light neutral for "All other projects" that recedes on the white card. */
+  --chart-cat-1: #7c3aed;
+  --chart-cat-2: #ca8a04;
+  --chart-cat-3: #0d9488;
+  --chart-cat-4: #db2777;
+  --chart-cat-5: #65a30d;
+  --chart-cat-6: #0891b2;
+  --chart-cat-7: #86198f;
+  --chart-other: #c4c4cc;
 }
 
 /* ---------- Editorial theme, dark. ---------- */
@@ -132,26 +130,25 @@
   --sh-lift: 0 6px 18px rgb(0 0 0 / 0.40);
   --sh-float: 0 12px 32px rgb(0 0 0 / 0.5);
 
-  /* Same hues, lifted for the dark surface. Each passes 7:1 or better on --surface. */
-  --chart-escalate: #e0918b;
-  --chart-reminder_2: #e3a271;
-  --chart-reminder_1: #d6bc6c;
-  --chart-wait: #9fb3aa;
-  --chart-age-1: #86b2c2;
-  --chart-age-2: #d6bc6c;
-  --chart-age-3: #e3a271;
-  --chart-age-4: #e0918b;
-  --chart-cat-1: #86bdb9;
-  --chart-cat-2: #c0a2cc;
-  --chart-cat-3: #adc286;
-  --chart-cat-4: #9fb1dc;
-  --chart-cat-5: #e09bae;
-  --chart-cat-6: #d4b388;
-  --chart-cat-7: #a9b8c6;
-  --chart-cat-8: #dba287;
+  /* Stage colors, dark mode. Dark text on every one keeps 4.5:1 or better. */
+  --stage-escalate: #f04438;   --stage-escalate-ink: #111111;
+  --stage-reminder_2: #f78a1d; --stage-reminder_2-ink: #111111;
+  --stage-reminder_1: #3b82f6; --stage-reminder_1-ink: #111111;
+  --stage-wait: #8a8f98;       --stage-wait-ink: #111111;
+
+  /* Same donut hues, lifted for the dark surface. "Other" stays a dim grey so it
+     recedes and is never the brightest slice. */
+  --chart-cat-1: #8b5cf6;
+  --chart-cat-2: #eab308;
+  --chart-cat-3: #14b8a6;
+  --chart-cat-4: #ec4899;
+  --chart-cat-5: #84cc16;
+  --chart-cat-6: #22d3ee;
+  --chart-cat-7: #c026d3;
+  --chart-other: #57575f;
 }
 
-/* ---------- Shared semantic colors (status + stage), per mode ---------- */
+/* ---------- Shared semantic colors (status + non-chase stages), per mode ---------- */
 :root {
   --danger: #b42318;
   --danger-soft: #fdeceb;
@@ -160,10 +157,6 @@
   --warn: #8a5a00;
   --warn-soft: #fdf1d6;
 
-  --st-escalate-bg: #fbe4e1;  --st-escalate-fg: #9f1c12;
-  --st-reminder_2-bg: #fcebd3; --st-reminder_2-fg: #7f4400;
-  --st-reminder_1-bg: #e1ecfa; --st-reminder_1-fg: #1d4f91;
-  --st-wait-bg: #ebe9e6;       --st-wait-fg: #4d4a46;
   --st-no_due_date-bg: #f6efc6; --st-no_due_date-fg: #5f4e00;
   --st-received-bg: #ddf1e3;   --st-received-fg: #1c6b3a;
   --st-cancelled-bg: #ececec;  --st-cancelled-fg: #575757;
@@ -177,10 +170,6 @@
   --warn: #f4c766;
   --warn-soft: #362a10;
 
-  --st-escalate-bg: rgb(239 68 68 / 0.18);   --st-escalate-fg: #fca5a5;
-  --st-reminder_2-bg: rgb(245 158 11 / 0.18); --st-reminder_2-fg: #fcd34d;
-  --st-reminder_1-bg: rgb(96 165 250 / 0.18); --st-reminder_1-fg: #a5c8fd;
-  --st-wait-bg: rgb(255 255 255 / 0.08);      --st-wait-fg: #d4d4d4;
   --st-no_due_date-bg: rgb(234 179 8 / 0.16); --st-no_due_date-fg: #fde68a;
   --st-received-bg: rgb(34 197 94 / 0.16);    --st-received-fg: #86efac;
   --st-cancelled-bg: rgb(255 255 255 / 0.06); --st-cancelled-fg: #b3b3b3;

@@ -3,31 +3,29 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { Draft, Item, Person } from "../api";
 import {
-  Button, buttonClass, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, Segmented, SelectField, SourceBadge, StageBadge,
+  Button, buttonClass, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, ScrollArea, Segmented, SelectField, SourceBadge, StageBadge,
   StatusPill, ValidationPill, focusRing,
 } from "../components/ui";
-import { EMAIL_STAGES, fmtNum, plural, STAGE_LABEL, STAGE_RANK } from "../lib/format";
+import { blanksLast, EMAIL_STAGES, fmtDate, fmtNum, natCmp, plural, STAGE_LABEL, STAGE_RANK } from "../lib/format";
 import { useData } from "../state/data";
 
 type Tab = "review" | "compare";
-type DraftSort = "queue" | "severity" | "person" | "items";
+type ItemSort = "due" | "severity" | "id";
 type StatusFilter = "" | Draft["status"];
 
-const DRAFT_SORTS: { value: DraftSort; label: string }[] = [
-  { value: "queue", label: "Review queue" },
+// People are always A-Z. This only reorders the item list inside a draft's detail
+// panel; the email text is never touched.
+const ITEM_SORTS: { value: ItemSort; label: string }[] = [
+  { value: "due", label: "Due date (oldest first)" },
   { value: "severity", label: "Stage severity" },
-  { value: "person", label: "Person (A-Z)" },
-  { value: "items", label: "Item count" },
+  { value: "id", label: "Item ID" },
 ];
-
-const bySeverity = (a: Draft, b: Draft) => STAGE_RANK[a.stage] - STAGE_RANK[b.stage] || a.person.localeCompare(b.person);
-const DRAFT_COMPARE: Record<DraftSort, (a: Draft, b: Draft) => number> = {
-  // To review first, then most severe, then name.
-  queue: (a, b) => Number(a.status !== "draft") - Number(b.status !== "draft") || bySeverity(a, b),
-  severity: bySeverity,
-  person: (a, b) => a.person.localeCompare(b.person),
-  items: (a, b) => b.item_ids.length - a.item_ids.length || bySeverity(a, b),
+const ITEM_COMPARE: Record<ItemSort, (a: Item | undefined, b: Item | undefined, ia: string, ib: string) => number> = {
+  due: (a, b, ia, ib) => blanksLast(a?.due_date, b?.due_date, (x, y) => x.localeCompare(y)) || natCmp(ia, ib),
+  severity: (a, b, ia, ib) => blanksLast(a ? STAGE_RANK[a.stage] : undefined, b ? STAGE_RANK[b.stage] : undefined, (x, y) => x - y) || natCmp(ia, ib),
+  id: (_a, _b, ia, ib) => natCmp(ia, ib),
 };
+const byPerson = (a: Draft, b: Draft) => natCmp(a.person, b.person);
 
 /** Friendly default prefers an internal person (shorter, informal); firm prefers an escalation with a CC. */
 function defaultPair(all: Draft[], people: Person[]): [string, string] {
@@ -60,9 +58,10 @@ export function DraftsView() {
   const q = params.get("q") ?? "";
   const stageFilter = params.get("stage") ?? "";
   const statusFilter = (params.get("status") ?? "") as StatusFilter;
-  const sort = (params.get("sort") as DraftSort) || "queue";
+  const sortParam = params.get("sort") as ItemSort | null;
+  const itemSort: ItemSort = sortParam && sortParam in ITEM_COMPARE ? sortParam : "due";
 
-  const sorted = useMemo(() => [...drafts].sort(DRAFT_COMPARE.queue), [drafts]);
+  const sorted = useMemo(() => [...drafts].sort(byPerson), [drafts]);
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const personByName = useMemo(() => new Map(people.map((p) => [p.name, p])), [people]);
   const filtered = useMemo(() => {
@@ -72,9 +71,9 @@ export function DraftsView() {
       .filter((d) => !statusFilter || d.status === statusFilter)
       .filter((d) => !needle || [d.person, personByName.get(d.person)?.organisation, d.subject, ...d.item_ids]
         .some((v) => v?.toLowerCase().includes(needle)))
-      .sort(DRAFT_COMPARE[sort] ?? DRAFT_COMPARE.queue);
-  }, [drafts, q, stageFilter, statusFilter, sort, personByName]);
-  const filtersOn = Boolean(q || stageFilter || statusFilter || sort !== "queue");
+      .sort(byPerson);
+  }, [drafts, q, stageFilter, statusFilter, personByName]);
+  const filtersOn = Boolean(q || stageFilter || statusFilter);
 
   const setParam = (updates: Record<string, string | null>) => {
     if (dirty.current && !window.confirm("Discard your unsaved edits to this draft?")) return;
@@ -123,7 +122,7 @@ export function DraftsView() {
             <Sparkle size={16} weight="fill" aria-hidden="true" />{drafting ? "Drafting…" : "Auto draft all"}
           </Button>} />
       ) : tab === "compare" ? (
-        <Compare drafts={sorted} people={people} itemById={itemById} params={params} setParam={setParam} dirty={dirty} />
+        <Compare drafts={sorted} people={people} itemById={itemById} itemSort={itemSort} params={params} setParam={setParam} dirty={dirty} />
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -138,9 +137,9 @@ export function DraftsView() {
               options={[{ value: "", label: "All" }, ...EMAIL_STAGES.map((st) => ({ value: st, label: STAGE_LABEL[st] }))]} />
             <SelectField name="status" label="Status" value={statusFilter} onChange={(v) => setParam({ status: v })}
               options={[{ value: "", label: "All" }, { value: "draft", label: "To review" }, { value: "approved", label: "Approved" }, { value: "skipped", label: "Skipped" }]} />
-            <SelectField name="sort" label="Sort" value={sort} onChange={(v) => setParam({ sort: v === "queue" ? null : v })} options={DRAFT_SORTS} />
+            <SelectField name="sort" label="Sort items in each draft" value={itemSort} onChange={(v) => setParam({ sort: v === "due" ? null : v })} options={ITEM_SORTS} />
             {filtersOn && (
-              <Button variant="ghost" size="sm" onClick={() => setParam({ q: null, stage: null, status: null, sort: null })}>Clear filters</Button>
+              <Button variant="ghost" size="sm" onClick={() => setParam({ q: null, stage: null, status: null })}>Clear filters</Button>
             )}
             <p className="tnum ml-auto text-xs text-muted" aria-live="polite">
               {filtered.length === drafts.length ? `${plural(drafts.length, "draft")}` : `Showing ${fmtNum(filtered.length)} of ${plural(drafts.length, "draft")}`}
@@ -148,9 +147,9 @@ export function DraftsView() {
           </div>
           {filtered.length === 0 ? (
             <EmptyState title="No drafts match these filters" body="Try a different search, stage or status."
-              action={<Button onClick={() => setParam({ q: null, stage: null, status: null, sort: null })}>Clear filters</Button>} />
+              action={<Button onClick={() => setParam({ q: null, stage: null, status: null })}>Clear filters</Button>} />
           ) : (
-            <Review drafts={filtered} itemById={itemById} personByName={personByName} selectedId={params.get("draft")} setParam={setParam} dirty={dirty} />
+            <Review drafts={filtered} itemById={itemById} itemSort={itemSort} personByName={personByName} selectedId={params.get("draft")} setParam={setParam} dirty={dirty} />
           )}
         </div>
       )}
@@ -158,22 +157,23 @@ export function DraftsView() {
   );
 }
 
-function Review({ drafts, itemById, personByName, selectedId, setParam, dirty }: {
-  drafts: Draft[]; itemById: Map<string, Item>; personByName: Map<string, Person>; selectedId: string | null;
+function Review({ drafts, itemById, itemSort, personByName, selectedId, setParam, dirty }: {
+  drafts: Draft[]; itemById: Map<string, Item>; itemSort: ItemSort; personByName: Map<string, Person>; selectedId: string | null;
   setParam: (u: Record<string, string | null>) => void; dirty: React.MutableRefObject<boolean>;
 }) {
   const selected = drafts.find((d) => d.id === selectedId) ?? drafts[0];
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(18rem,24rem)_1fr]">
-      <Panel className="overflow-hidden lg:sticky lg:top-20">
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(18rem,24rem)_1fr]">
+      <Panel className="overflow-clip lg:sticky lg:top-20">
         <h2 className="sr-only">Draft list</h2>
-        <ul className="max-h-[calc(100dvh-12rem)] divide-y divide-line overflow-y-auto">
+        <ScrollArea label={`Draft list, ${plural(drafts.length, "draft")}, A-Z`} maxHeight="calc(100dvh - 15rem)" className="rounded-card">
+        <ul className="divide-y divide-line">
           {drafts.map((d) => {
             const active = d.id === selected?.id;
             return (
               <li key={d.id}>
                 <button type="button" onClick={() => setParam({ draft: d.id })} aria-current={active ? "true" : undefined}
-                  className={`block w-full cursor-pointer px-4 py-3 text-left transition-[background-color,box-shadow] duration-150 ${focusRing} ${active ? "bg-surface-2 shadow-[inset_3px_0_0_var(--accent)]" : "hover:bg-surface-2/70 hover:shadow-[inset_3px_0_0_var(--line-strong)]"}`}>
+                  className={`block w-full cursor-pointer px-4 py-3 text-left transition-[background-color,box-shadow] duration-150 ${focusRing} ${active ? "bg-surface-2 shadow-[inset_3px_0_0_var(--ink)]" : "hover:bg-surface-2/70 hover:shadow-[inset_3px_0_0_var(--line-strong)]"}`}>
                   <span className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate font-medium text-ink">{d.person}</span>
                     <StatusPill status={d.status} />
@@ -189,22 +189,23 @@ function Review({ drafts, itemById, personByName, selectedId, setParam, dirty }:
             );
           })}
         </ul>
+        </ScrollArea>
       </Panel>
       {selected && (
-        <DraftDetail key={selected.id} draft={selected} itemById={itemById} person={personByName.get(selected.person)}
+        <DraftDetail key={selected.id} draft={selected} itemById={itemById} itemSort={itemSort} person={personByName.get(selected.person)}
           onDirty={(v) => { dirty.current = v; }} />
       )}
     </div>
   );
 }
 
-function Compare({ drafts, people, itemById, params, setParam, dirty }: {
-  drafts: Draft[]; people: Person[]; itemById: Map<string, Item>; params: URLSearchParams;
+function Compare({ drafts, people, itemById, itemSort, params, setParam, dirty }: {
+  drafts: Draft[]; people: Person[]; itemById: Map<string, Item>; itemSort: ItemSort; params: URLSearchParams;
   setParam: (u: Record<string, string | null>) => void; dirty: React.MutableRefObject<boolean>;
 }) {
   const [defLeft, defRight] = defaultPair(drafts, people);
-  // Pin the default pair into the URL once, so approving or skipping one (which re-sorts
-  // the list) never swaps the drafts on screen. It also makes the comparison shareable.
+  // Pin the default pair into the URL once, so later data changes never swap the
+  // drafts on screen. It also makes the comparison shareable.
   useEffect(() => {
     if (!params.get("left") && !params.get("right") && defLeft && defRight) setParam({ left: defLeft, right: defRight });
   }, [params, defLeft, defRight, setParam]);
@@ -219,7 +220,7 @@ function Compare({ drafts, people, itemById, params, setParam, dirty }: {
         <div key={side} className="min-w-0 space-y-3">
           <SelectField name={side} label={side === "left" ? "Left" : "Right"} value={d?.id ?? ""} options={options}
             onChange={(v) => setParam({ [side]: v })} />
-          {d ? <DraftDetail key={d.id} draft={d} itemById={itemById} person={personByName.get(d.person)} onDirty={(v) => { dirty.current = v; }} />
+          {d ? <DraftDetail key={d.id} draft={d} itemById={itemById} itemSort={itemSort} person={personByName.get(d.person)} onDirty={(v) => { dirty.current = v; }} />
             : <EmptyState title="Pick a draft to compare" />}
         </div>
       ))}
@@ -227,8 +228,8 @@ function Compare({ drafts, people, itemById, params, setParam, dirty }: {
   );
 }
 
-function DraftDetail({ draft, itemById, person, onDirty }:
-  { draft: Draft; itemById: Map<string, Item>; person?: Person; onDirty: (dirty: boolean) => void }) {
+function DraftDetail({ draft, itemById, itemSort, person, onDirty }:
+  { draft: Draft; itemById: Map<string, Item>; itemSort: ItemSort; person?: Person; onDirty: (dirty: boolean) => void }) {
   const { editDraft, approve, skip } = useData();
   const [editing, setEditing] = useState(false);
   const [subject, setSubject] = useState(draft.subject);
@@ -270,12 +271,17 @@ function DraftDetail({ draft, itemById, person, onDirty }:
           <dt className="text-muted">From</dt><dd className="text-ink">{draft.from_name ?? "Unknown"}</dd>
           <dt className="text-muted">Items</dt>
           <dd>
-            <ul className="space-y-0.5">
-              {draft.item_ids.map((id) => {
+            <ul className="space-y-1.5">
+              {[...draft.item_ids].sort((a, b) => ITEM_COMPARE[itemSort](itemById.get(a), itemById.get(b), a, b)).map((id, n) => {
                 const it = itemById.get(id);
                 return (
-                  <li key={id} className="text-ink-2">
+                  <li key={`${id}-${n}`} className="text-ink-2">
                     <span className="font-mono text-xs text-muted" translate="no">{id}</span> {it ? <>{it.item} <span className="text-muted">({it.project})</span></> : null}
+                    {it && (
+                      <span className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
+                        <StageBadge stage={it.stage} /><span>Due {fmtDate(it.due_date)}</span>
+                      </span>
+                    )}
                   </li>
                 );
               })}

@@ -34,6 +34,7 @@ export interface Item {
 export interface Person {
   name: string; email: string | null; organisation: string | null; party_type: string | null;
   stage: Stage; cc: string[]; item_ids: string[]; flags: Flag[];
+  cc_names?: string[];               // optional extra: escalation contact names, sent only on escalation
 }
 
 export interface Draft {
