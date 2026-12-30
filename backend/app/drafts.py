@@ -785,7 +785,7 @@ def auto_draft_all(state: AppState) -> tuple[int, list[SkippedPerson]]:
                 message="Draft is already skipped.",
             ))
             continue
-        if unapproved and any(_matches_person(d, person) for d in unapproved):
+        if unapproved and any(_matches_person(d, person) and _validate_draft(state, d).ok for d in unapproved):
             for d in unapproved:
                 kept_by_id[d.id] = d
             skipped.append(SkippedPerson(

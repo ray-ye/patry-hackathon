@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
-from app import ai, drafts, rules, store  # noqa: E402
+from app import ai, drafts, flags as flag_resolver, rules, store  # noqa: E402
 from app.excel_import import ImportError_, parse_workbook  # noqa: E402
 from app.models import (  # noqa: E402
     AIChatRequest,
@@ -26,6 +26,7 @@ from app.models import (  # noqa: E402
     ContactCreate,
     ContactUpdate,
     Draft,
+    FlagResolveRequest,
 )
 
 
@@ -136,6 +137,20 @@ def people():
 @app.get("/api/flags")
 def flags():
     return {"flags": rules.all_flags(_state())}
+
+
+@app.post("/api/flags/{flag_id}/resolve")
+def resolve_flag_route(flag_id: str, payload: FlagResolveRequest):
+    with store.lock:
+        s = _state()
+        try:
+            return flag_resolver.resolve_flag(s, flag_id, payload)
+        except flag_resolver.FlagNotFoundError as e:
+            raise HTTPException(404, str(e))
+        except (flag_resolver.FlagConflictError, store.ContactConflictError) as e:
+            raise HTTPException(409, str(e))
+        except (flag_resolver.FlagValidationError, store.ContactValidationError) as e:
+            raise HTTPException(400, str(e))
 
 
 # ---------- contacts database ----------
