@@ -6,7 +6,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 
 export type HintEvent =
   | "first_upload" | "first_auto_draft_all" | "first_mark_received" | "first_approve_draft"
-  | "first_skip_draft" | "first_flag_seen" | "first_reply_parse";
+  | "first_delete_draft" | "first_flag_seen" | "first_ai_edit" | "first_contact_edit"
+  | "first_recover_archived" | "first_reply_parse";
 
 interface Hint { id: string; title: string; body: string; event: HintEvent; dismiss_label: string }
 
@@ -22,10 +23,16 @@ const HINTS: Record<HintEvent, Hint> = {
     title: "Item archived", body: "It left the overdue list. Find it any time in Archive." },
   first_approve_draft: { id: "hint-first-approve-draft", event: "first_approve_draft", dismiss_label: "Got it",
     title: "Draft approved", body: "Approval is saved only. The email is not sent." },
-  first_skip_draft: { id: "hint-first-skip-draft", event: "first_skip_draft", dismiss_label: "Got it",
-    title: "Draft skipped", body: "The items stay overdue until you mark them received." },
+  first_delete_draft: { id: "hint-first-delete-draft", event: "first_delete_draft", dismiss_label: "Got it",
+    title: "Draft deleted", body: "The items stay overdue until marked received. Auto draft all can draft them again." },
   first_flag_seen: { id: "hint-first-flag-seen", event: "first_flag_seen", dismiss_label: "Got it",
     title: "Flags, not guesses", body: "Missing or inconsistent data is flagged here instead of guessed." },
+  first_ai_edit: { id: "hint-first-ai-edit", event: "first_ai_edit", dismiss_label: "Got it",
+    title: "AI proposed a revision", body: "It was written from the register facts. Apply saves it; Reject discards it." },
+  first_contact_edit: { id: "hint-first-contact-edit", event: "first_contact_edit", dismiss_label: "Got it",
+    title: "Contact saved", body: "Saved to the database. Flags, recipients and CCs updated automatically." },
+  first_recover_archived: { id: "hint-first-recover-archived", event: "first_recover_archived", dismiss_label: "Got it",
+    title: "Item recovered", body: "It's Open again. Run Auto draft all if you want a draft for it." },
   // Reply Inbox is not built yet, so nothing triggers this one.
   first_reply_parse: { id: "hint-first-reply-parse", event: "first_reply_parse", dismiss_label: "Got it",
     title: "Review before applying", body: "Proposed updates from a reply need your approval before they change anything." },

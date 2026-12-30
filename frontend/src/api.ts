@@ -39,11 +39,41 @@ export interface Person {
 
 export interface Draft {
   id: string; person: string; to: string | null; cc: string[]; from_name: string | null; stage: Stage;
-  subject: string; body: string; item_ids: string[]; status: "draft" | "approved" | "skipped";
+  subject: string; body: string; item_ids: string[]; status: "draft" | "approved" | "skipped"; // skipped: legacy only
   validation: { ok: boolean; errors: string[] }; source: "ai" | "stub" | "template";
   provider?: string | null;          // optional extra: which AI provider wrote it
   generation_notes?: string[];       // optional extra: why AI text was replaced
 }
+
+export type ArchiveSortBy = "archived_at" | "due_date" | "project" | "owed_by" | "item" | "archive_reason";
+export type SortDir = "asc" | "desc";
+
+export interface DeleteDraftResult { deleted: boolean; draft_id: string; person: string; item_ids: string[] }
+
+/** AI edit result: a proposal only. Nothing is saved until Apply (PATCH). */
+export interface AiProposal {
+  draft_id: string;
+  proposed_subject: string | null;
+  proposed_body: string | null;
+  change_summary: string | null;
+  validation: { ok: boolean; errors: string[] };
+  source: "ai" | "stub" | "template";
+  provider: string | null;
+}
+export interface AiEditRequest { instruction: string; tone?: string | null; selected_text?: string | null }
+
+export interface RecoverResult {
+  item: Pick<Item, "id" | "status" | "stage" | "days_overdue" | "date_received" | "archived" | "archived_at" | "archive_reason">;
+  summary: Summary;
+}
+
+export type ContactSource = "excel" | "manual";
+export interface Contact {
+  id: string; name: string; email: string | null; organisation: string | null; party_type: string | null;
+  escalation_contact_name: string | null; escalation_contact_email: string | null;
+  created_at: string; updated_at: string; source: ContactSource;
+}
+export type ContactFields = Pick<Contact, "name" | "email" | "organisation" | "party_type" | "escalation_contact_name" | "escalation_contact_email">;
 
 export interface SkippedPerson { person: string; reason: DraftSkipReason; message: string }
 
@@ -92,6 +122,9 @@ export const api = {
   summary: () => call<{ today: string; summary: Summary; settings?: Settings }>("/api/summary"),
   items: (includeArchived = false) =>
     call<{ items: Item[] }>(`/api/items${includeArchived ? "?include_archived=true" : ""}`),
+  /** Archive view: backend-driven order. The caller must not re-sort. */
+  archive: (sortBy: ArchiveSortBy, sortDir: SortDir) =>
+    call<{ items: Item[] }>(`/api/items?include_archived=true&sort_by=${sortBy}&sort_dir=${sortDir}`),
   people: () => call<{ people: Person[] }>("/api/people"),
   autoDraftAll: () => call<AutoDraftResult>("/api/drafts", send("POST")),
   /** Not in CONTRACT.md: lists drafts without generating. Used only to restore drafts after a reload. */
@@ -100,6 +133,12 @@ export const api = {
   health: () => call<{ ai_mode: "live" | "stub"; providers?: string[] }>("/api/health"),
   editDraft: (id: string, edit: { subject: string; body: string }) => call<Draft>(`/api/drafts/${id}`, send("PATCH", edit)),
   approve: (id: string) => call<Draft>(`/api/drafts/${id}/approve`, send("POST")),
-  skip: (id: string) => call<Draft>(`/api/drafts/${id}/skip`, send("POST")),
+  deleteDraft: (id: string) => call<DeleteDraftResult>(`/api/drafts/${id}`, { method: "DELETE" }),
+  aiEdit: (id: string, req: AiEditRequest) => call<AiProposal>(`/api/drafts/${id}/ai-edit`, send("POST", req)),
+  recover: (id: string) => call<RecoverResult>(`/api/items/${id}/recover`, send("POST")),
+  contacts: () => call<{ contacts: Contact[] }>("/api/contacts"),
+  createContact: (fields: Partial<ContactFields> & { name: string }) => call<{ contact: Contact }>("/api/contacts", send("POST", fields)),
+  updateContact: (id: string, fields: Partial<ContactFields>) =>
+    call<{ contact: Contact; flags: Flag[] }>(`/api/contacts/${encodeURIComponent(id)}`, send("PATCH", fields)),
   received: (id: string) => call<ReceivedResult>(`/api/items/${id}/received`, send("POST")),
 };

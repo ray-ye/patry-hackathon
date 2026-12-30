@@ -22,7 +22,7 @@ class AIUnavailable(Exception):
 
 
 def _gemini(system: str, prompt: str) -> str:
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     r = httpx.post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},  # header, not URL: key never in error text
@@ -47,7 +47,7 @@ def _anthropic(system: str, prompt: str) -> str:
         json={
             "model": os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5"),
             "max_tokens": 1024,
-            "temperature": 0.3,
+            # No temperature: current Claude models reject it with HTTP 400.
             "system": system,
             "messages": [{"role": "user", "content": prompt}],
         },

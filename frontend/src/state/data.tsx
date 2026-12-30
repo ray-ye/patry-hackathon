@@ -1,5 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, ApiError, type AutoDraftResult, type Draft, type Flag, type Item, type Person, type Settings, type Summary } from "../api";
+import {
+  api, ApiError, type AutoDraftResult, type Contact, type ContactFields, type DeleteDraftResult,
+  type Draft, type Flag, type Item, type Person, type Settings, type Summary,
+} from "../api";
 import { useHints } from "./hints";
 
 // One shared data layer. It sits above the router, so moving between pages keeps
@@ -31,7 +34,10 @@ interface DataActions {
   markReceived: (id: string) => Promise<void>;
   editDraft: (id: string, edit: { subject: string; body: string }) => Promise<Draft>;
   approve: (id: string) => Promise<Draft>;
-  skip: (id: string) => Promise<Draft>;
+  deleteDraft: (id: string) => Promise<DeleteDraftResult>;
+  recover: (id: string) => Promise<void>;
+  createContact: (fields: Partial<ContactFields> & { name: string }) => Promise<Contact>;
+  updateContact: (id: string, fields: Partial<ContactFields>) => Promise<Contact>;
   clearAutoDraft: () => void;
 }
 
@@ -81,7 +87,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       const err = e as ApiError;
       // 409 before any upload means "no register yet": an empty state, not an error.
-      if (err.status === 409) setState((prev) => ({ ...EMPTY, aiMode: prev.aiMode, providers: prev.providers, status: "empty" }));
+      if (err.status === 409) setState((prev) => ({ ...EMPTY, aiMode: prev.aiMode, providers: prev.providers, status: "empty", version: prev.version + 1 }));
       // Already showing data: keep it on screen and surface the error instead of blanking the page.
       else setState((prev) => ({ ...prev, status: prev.status === "ready" ? "ready" : "error", error: err.message }));
     }
@@ -138,17 +144,44 @@ export function DataProvider({ children }: { children: ReactNode }) {
     trigger("first_approve_draft");
     return d;
   }, [replaceDraft, trigger]);
-  const skip = useCallback(async (id: string) => {
-    const d = replaceDraft(await api.skip(id));
-    trigger("first_skip_draft");
-    return d;
-  }, [replaceDraft, trigger]);
+  const deleteDraft = useCallback(async (id: string) => {
+    const res = await api.deleteDraft(id);
+    setState((s) => {
+      return { ...s, drafts: s.drafts.filter((d) => d.id !== id) };
+    });
+    trigger("first_delete_draft");
+    return res;
+  }, [trigger]);
+
+  // Recover never creates a draft (CONTRACT.md); refresh brings back items, people and counts.
+  const recover = useCallback(async (id: string) => {
+    const res = await api.recover(id);
+    setState((s) => ({ ...s, summary: res.summary }));
+    trigger("first_recover_archived");
+    await refresh();
+  }, [refresh, trigger]);
+
+  // A contact save recomputes flags, people, CCs and unapproved drafts server-side,
+  // so everything is refetched. Without a register loaded, refresh just stays empty.
+  const createContact = useCallback(async (fields: Partial<ContactFields> & { name: string }) => {
+    const res = await api.createContact(fields);
+    trigger("first_contact_edit");
+    await refresh();
+    return res.contact;
+  }, [refresh, trigger]);
+  const updateContact = useCallback(async (id: string, fields: Partial<ContactFields>) => {
+    const res = await api.updateContact(id, fields);
+    trigger("first_contact_edit");
+    await refresh();
+    return res.contact;
+  }, [refresh, trigger]);
+
 
   const clearAutoDraft = useCallback(() => setState((s) => ({ ...s, lastAutoDraft: null })), []);
 
   const value = useMemo(
-    () => ({ ...state, refresh, upload, autoDraftAll, markReceived, editDraft, approve, skip, clearAutoDraft }),
-    [state, refresh, upload, autoDraftAll, markReceived, editDraft, approve, skip, clearAutoDraft],
+    () => ({ ...state, refresh, upload, autoDraftAll, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, clearAutoDraft }),
+    [state, refresh, upload, autoDraftAll, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, clearAutoDraft],
   );
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }
