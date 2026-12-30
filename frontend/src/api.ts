@@ -8,7 +8,22 @@ export type Stage =
 export type FlagType = "missing_email" | "missing_due_date" | "missing_escalation" | "inconsistent_dates" | "unknown_item";
 export type ArchiveReason = "received" | "cancelled" | "manual";
 
-export interface Flag { item_id: string | null; person: string; type: FlagType; message: string }
+/** Flag resolve actions (CONTRACT.md "Flag resolve action enum"). */
+export type FlagAction = "set_recipient_email" | "set_escalation_contact" | "set_due_date" | "correct_dates" | "confirm_dates";
+
+export interface Flag {
+  id: string; item_id: string | null; person: string; type: FlagType; message: string;
+  /** Drive the Resolve UI only from these two fields; never infer from the type. */
+  resolvable: boolean; allowed_actions: FlagAction[];
+}
+
+/** POST /api/flags/{flag_id}/resolve request bodies. `note` is optional everywhere; never send an empty string. */
+export type ResolveFlagPayload =
+  | { action: "set_recipient_email"; email: string; note?: string }
+  | { action: "set_escalation_contact"; email: string; name?: string; note?: string }
+  | { action: "set_due_date"; due_date: string; note?: string }
+  | { action: "correct_dates"; requested_date?: string; due_date?: string; note?: string }
+  | { action: "confirm_dates"; note?: string };
 
 export interface Summary {
   total: number; reminder_1: number; reminder_2: number; escalate: number; wait: number;
@@ -73,6 +88,19 @@ export interface Contact {
 }
 export type ContactFields = Pick<Contact, "name" | "email" | "organisation" | "party_type" | "escalation_contact_name" | "escalation_contact_email">;
 
+
+export interface AuditEntry {
+  id: string; flag_id: string; flag_type: FlagType; action: FlagAction; item_id: string | null; person: string;
+  old_value: Record<string, unknown>; new_value: Record<string, unknown>; resolved_at: string; note: string | null;
+}
+
+export interface ResolveFlagResult {
+  resolved: boolean; flag_id: string;
+  updated_item: Item | null; updated_contact: Contact | null;
+  remaining_flags: Flag[]; summary: Summary;
+  drafts_stale: boolean; stale_approved_draft_ids: string[]; warning: string | null;
+  audit_entry: AuditEntry; message: string;
+}
 
 /** POST /api/drafts/batch ("Draft selected" on the Overdue page). */
 export type BatchSkipReason =
@@ -150,5 +178,7 @@ export const api = {
   createContact: (fields: Partial<ContactFields> & { name: string }) => call<{ contact: Contact }>("/api/contacts", send("POST", fields)),
   updateContact: (id: string, fields: Partial<ContactFields>) =>
     call<{ contact: Contact; flags: Flag[] }>(`/api/contacts/${encodeURIComponent(id)}`, send("PATCH", fields)),
+  resolveFlag: (flagId: string, payload: ResolveFlagPayload) =>
+    call<ResolveFlagResult>(`/api/flags/${encodeURIComponent(flagId)}/resolve`, send("POST", payload)),
   received: (id: string) => call<ReceivedResult>(`/api/items/${id}/received`, send("POST")),
 };

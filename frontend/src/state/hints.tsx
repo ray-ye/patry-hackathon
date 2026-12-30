@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 export type HintEvent =
   | "first_upload" | "first_batch_draft" | "first_mark_received" | "first_approve_draft"
   | "first_delete_draft" | "first_batch_delete_drafts" | "first_flag_seen" | "first_ai_edit" | "first_contact_edit"
-  | "first_recover_archived" | "first_reply_parse";
+  | "first_recover_archived" | "first_reply_parse" | "first_resolve_flag";
 
 interface Hint { id: string; title: string; body: string; event: HintEvent; dismiss_label: string }
 
@@ -29,6 +29,8 @@ const HINTS: Record<HintEvent, Hint> = {
     title: "Drafts deleted", body: "Approved drafts are always protected and skipped. The items stay overdue until marked received." },
   first_flag_seen: { id: "hint-first-flag-seen", event: "first_flag_seen", dismiss_label: "Got it",
     title: "Flags, not guesses", body: "Missing or inconsistent data is flagged here instead of guessed." },
+  first_resolve_flag: { id: "hint-first-resolve-flag", event: "first_resolve_flag", dismiss_label: "Got it",
+    title: "Flag resolved", body: "Your correction is saved, stages and flags are recomputed, and draft eligibility updates. Nothing is sent." },
   first_ai_edit: { id: "hint-first-ai-edit", event: "first_ai_edit", dismiss_label: "Got it",
     title: "AI proposed a revision", body: "It was written from the register facts. Apply saves it; Reject discards it." },
   first_contact_edit: { id: "hint-first-contact-edit", event: "first_contact_edit", dismiss_label: "Got it",
