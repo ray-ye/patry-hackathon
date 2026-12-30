@@ -54,6 +54,9 @@ export function DraftsView() {
   const [toolbarRef, toolbarHeight] = useStickyHeight<HTMLDivElement>();
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [confirmBatch, setConfirmBatch] = useState(false);
+  // The drafts named in the confirm dialog, frozen when it opens: the list refreshes as
+  // soon as the delete succeeds, which would otherwise flash "Delete 0 drafts?".
+  const [batchTargets, setBatchTargets] = useState<Draft[]>([]);
   const [batchDeleting, setBatchDeleting] = useState(false);
   const [batchError, setBatchError] = useState<string | null>(null);
   const [batchResult, setBatchResult] = useState<{ res: BatchDeleteResult; names: Map<string, string> } | null>(null);
@@ -205,7 +208,7 @@ export function DraftsView() {
             </Button>
             {selecting ? (
               <>
-                <Button variant="danger" onClick={() => { setBatchError(null); setConfirmBatch(true); }} disabled={picked.size === 0 || batchDeleting}>
+                <Button variant="danger" onClick={() => { setBatchError(null); setBatchTargets(pickedDrafts); setConfirmBatch(true); }} disabled={picked.size === 0 || batchDeleting}>
                   <Trash size={16} aria-hidden="true" />{picked.size > 0 ? `Delete selected (${picked.size})` : "Delete selected"}
                 </Button>
                 <p className="tnum text-sm text-ink" aria-live="polite">
@@ -232,10 +235,10 @@ export function DraftsView() {
           )}
         </div>
       )}
-      <ConfirmDialog open={confirmBatch} title={`Delete ${plural(pickedDrafts.length, "draft")}? This cannot be undone.`} tone="danger"
+      <ConfirmDialog open={confirmBatch} title={`Delete ${plural(batchTargets.length, "draft")}? This cannot be undone.`} tone="danger"
         confirmLabel="Delete" busyLabel="Deleting…" busy={batchDeleting} error={batchError}
         onConfirm={() => void runBatchDelete()} onCancel={() => setConfirmBatch(false)}>
-        <p className="font-medium text-ink">{pickedDrafts.map((d) => d.person).join(", ")}</p>
+        <p className="font-medium text-ink">{batchTargets.map((d) => d.person).join(", ")}</p>
         <ul className="mt-2 list-inside list-disc space-y-1">
           <li>No email is sent.</li>
           <li>The items stay overdue until marked received.</li>

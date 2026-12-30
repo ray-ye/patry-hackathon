@@ -12,3 +12,7 @@ dist/
 images/
 INSTRUCTIONS.md
 data/
+
+# Demo clip recording (Playwright script and output videos)
+frontend/scripts/
+demo-clips/
