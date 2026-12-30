@@ -1,6 +1,6 @@
 <div align="center">
 
-# 📋 Outstanding Items Chaser
+# 📋 Chaseboard: Outstanding Items Chaser
 
 **Upload a construction project's Excel register. See what's overdue, who to chase, and get one reminder email per person at the right tone. You approve every email; nothing is ever sent.**
 
