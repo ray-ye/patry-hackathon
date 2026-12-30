@@ -7,7 +7,6 @@ In stub mode (no API key) deterministic templates/revisions are labelled source=
 from __future__ import annotations
 
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import json
 import re
@@ -688,11 +687,7 @@ def batch_draft_items(
         person_obj, target_id, extra_notes, _ = job
         return generate_for(state, person_obj, custom_draft_id=target_id, extra_notes=extra_notes)
 
-    if len(jobs) == 1:
-        results = [_run_job(jobs[0])]
-    else:
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            results = list(pool.map(_run_job, jobs))
+    results = [_run_job(job) for job in jobs]
 
     generated: list[Draft] = []
     replace_ids = {job[3] for job in jobs if job[3] is not None}
@@ -825,11 +820,7 @@ def auto_draft_all(state: AppState) -> tuple[int, list[SkippedPerson]]:
 
     generated_count = 0
     if to_generate:
-        if len(to_generate) == 1:
-            results = [generate_for(state, to_generate[0])]
-        else:
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                results = list(pool.map(lambda p: generate_for(state, p), to_generate))
+        results = [generate_for(state, p) for p in to_generate]
         for draft in results:
             if draft is not None:
                 kept_by_id[draft.id] = draft
