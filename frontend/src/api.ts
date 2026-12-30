@@ -81,6 +81,21 @@ export interface AutoDraftResult {
   generated_count: number; skipped_count: number; skipped_people: SkippedPerson[]; drafts: Draft[];
 }
 
+/** POST /api/drafts/batch ("Draft selected" on the Overdue page). */
+export type BatchSkipReason =
+  | "missing_email" | "wait" | "no_due_date" | "received" | "cancelled" | "archived" | "not_overdue" | "unknown_item";
+export interface SkippedItem { item_id: string; reason: BatchSkipReason; message: string }
+export interface BatchDraftResult {
+  drafts: Draft[]; generated_count: number; skipped_count: number; skipped_items: SkippedItem[];
+}
+
+/** POST /api/drafts/batch-delete ("Delete selected" on the Email Drafts page). Partial success. */
+export type BatchDeleteSkipReason = "approved" | "unknown_draft";
+export interface SkippedDraft { draft_id: string; reason: BatchDeleteSkipReason; message: string }
+export interface BatchDeleteResult {
+  deleted_ids: string[]; deleted_count: number; skipped_count: number; skipped_drafts: SkippedDraft[];
+}
+
 export interface ReceivedResult {
   item: Pick<Item, "id" | "status" | "stage" | "date_received" | "archived" | "archived_at" | "archive_reason">;
   summary: Summary;
@@ -131,6 +146,9 @@ export const api = {
   listDrafts: () => call<{ drafts: Draft[] }>("/api/drafts"),
   /** Not in CONTRACT.md: AI mode badge. Optional; failures are ignored. */
   health: () => call<{ ai_mode: "live" | "stub"; providers?: string[] }>("/api/health"),
+  batchDraft: (itemIds: string[]) => call<BatchDraftResult>("/api/drafts/batch", send("POST", { item_ids: itemIds })),
+  batchDeleteDrafts: (draftIds: string[]) =>
+    call<BatchDeleteResult>("/api/drafts/batch-delete", send("POST", { draft_ids: draftIds })),
   editDraft: (id: string, edit: { subject: string; body: string }) => call<Draft>(`/api/drafts/${id}`, send("PATCH", edit)),
   approve: (id: string) => call<Draft>(`/api/drafts/${id}/approve`, send("POST")),
   deleteDraft: (id: string) => call<DeleteDraftResult>(`/api/drafts/${id}`, { method: "DELETE" }),

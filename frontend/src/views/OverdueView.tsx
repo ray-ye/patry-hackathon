@@ -1,13 +1,13 @@
-import { ArrowsInSimple, ArrowsOutSimple, CaretDown, CheckCircle, MagnifyingGlass, Sparkle, X } from "@phosphor-icons/react";
-import { useEffect, useMemo, useState } from "react";
+import { ArrowsInSimple, ArrowsOutSimple, CaretDown, CheckCircle, EnvelopeSimple, MagnifyingGlass, Sparkle, WarningCircle, X } from "@phosphor-icons/react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import type { Item, Stage } from "../api";
+import type { BatchDraftResult, BatchSkipReason, Item, Stage } from "../api";
 import {
-  Button, buttonClass, EmptyState, FlagBadge, InlineError, PageHeader, PageSkeleton, Panel, Segmented, SelectField,
+  Button, buttonClass, Checkbox, EmptyState, FlagBadge, InlineError, PageHeader, PageSkeleton, Panel, Segmented, SelectField,
   StageBadge, StageSwatch, focusRing, interactive,
 } from "../components/ui";
 import {
-  blanksLast, fmtDate, natCmp, OVERDUE_STAGES, plural, priorityRank, SKIP_LABEL, STAGE_LABEL, STAGE_RANK,
+  blanksLast, EMAIL_STAGES, fmtDate, natCmp, OVERDUE_STAGES, plural, priorityRank, SKIP_LABEL, STAGE_LABEL, STAGE_RANK,
 } from "../lib/format";
 import { useData } from "../state/data";
 
@@ -35,7 +35,18 @@ const COMPARE: Record<Sort, (a: Item, b: Item) => number> = {
 const HEADER_STAGES: Stage[] = ["escalate", "reminder_2"];
 const SHORT: Record<string, string> = { escalate: "Escalate", reminder_2: "Firm", reminder_1: "Friendly", wait: "Waiting" };
 
-/** Roughly seven collapsed group headers, plus a sliver of the next as a scroll cue. */
+// Draft selected (POST /api/drafts/batch): only stages that get an email can be selected.
+const selectable = (i: Item) => !i.archived && EMAIL_STAGES.includes(i.stage);
+const NOT_SELECTABLE: Partial<Record<Stage, string>> = {
+  wait: "Waiting for reminder interval", no_due_date: "No due date", received: "Already received",
+  cancelled: "Cancelled", not_overdue: "Not overdue yet",
+};
+const notSelectableReason = (i: Item) => (i.archived ? "Archived" : NOT_SELECTABLE[i.stage] ?? "Can't be drafted");
+const BATCH_SKIP_LABEL: Record<BatchSkipReason, string> = {
+  missing_email: "No email address", wait: "Waiting for reminder interval", no_due_date: "No due date",
+  received: "Already received", cancelled: "Cancelled", archived: "Archived", not_overdue: "Not overdue yet",
+  unknown_item: "Item not found",
+};
 
 export function OverdueView() {
   const data = useData();
@@ -59,6 +70,13 @@ export function OverdueView() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Item selection for Draft selected. It lives here, not in the URL, so it survives
+  // switching By Project / By Person; it is separate from the Drafts page selection.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [batching, setBatching] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [batchResult, setBatchResult] = useState<BatchDraftResult | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
   // Every group starts collapsed. Keys include the grouping, so switching
   // By Project / By Person also starts collapsed.
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -86,6 +104,24 @@ export function OverdueView() {
   }, [filtered, group, sort]);
 
   const personByName = useMemo(() => new Map(people.map((p) => [p.name, p])), [people]);
+
+  // Drop selected items that are gone or no longer actionable (received, archived, refreshed).
+  const selectableIds = useMemo(() => new Set(items.filter(selectable).map((i) => i.id)), [items]);
+  useEffect(() => {
+    setSelected((prev) => {
+      const next = new Set([...prev].filter((id) => selectableIds.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [selectableIds]);
+  const visibleSelectable = useMemo(() => [...new Set(filtered.filter(selectable).map((i) => i.id))], [filtered]);
+  const visibleIds = useMemo(() => new Set(filtered.map((i) => i.id)), [filtered]);
+  const hiddenSelected = [...selected].filter((id) => !visibleIds.has(id)).length;
+  const allVisibleSelected = visibleSelectable.length > 0 && visibleSelectable.every((id) => selected.has(id));
+  const toggleItem = (id: string, on: boolean) => setSelected((prev) => {
+    const next = new Set(prev);
+    if (on) next.add(id); else next.delete(id);
+    return next;
+  });
   const filtersOn = Boolean(q || stage);
   const anyOpen = groups.some(([name]) => expanded.has(keyOf(name)));
   const toggleAll = () => setExpanded(anyOpen ? new Set() : new Set(groups.map(([name]) => keyOf(name))));
@@ -108,8 +144,26 @@ export function OverdueView() {
   }, [openParam, status, group, params, setParams]);
 
   async function runAutoDraft() {
-    setDrafting(true); setDraftError(null);
+    setDrafting(true); setDraftError(null); setBatchResult(null);
     try { await data.autoDraftAll(); } catch (e) { setDraftError((e as Error).message); } finally { setDrafting(false); }
+  }
+
+  async function runBatchDraft() {
+    const ids = [...selected].sort(natCmp);
+    if (ids.length === 0) return;
+    setBatching(true); setBatchError(null); setBatchResult(null);
+    try {
+      const res = await data.batchDraft(ids);
+      // Only items that made it into a draft leave the selection; skipped ones stay.
+      const drafted = new Set(res.drafts.flatMap((d) => d.item_ids));
+      setSelected((prev) => new Set([...prev].filter((id) => !drafted.has(id))));
+      setBatchResult(res);
+      requestAnimationFrame(() => { resultRef.current?.scrollIntoView({ block: "nearest" }); resultRef.current?.focus({ preventScroll: true }); });
+    } catch (e) {
+      setBatchError((e as Error).message); // selection is kept as it was
+    } finally {
+      setBatching(false);
+    }
   }
 
   async function received(id: string) {
@@ -152,6 +206,8 @@ export function OverdueView() {
       />
 
       {draftError && <InlineError message={`Auto draft all failed: ${draftError} Try again.`} onDismiss={() => setDraftError(null)} />}
+
+      {batchResult && <BatchSummary ref={resultRef} result={batchResult} onDismiss={() => setBatchResult(null)} />}
 
       {result && (
         <Panel as="div" className="px-4 py-3 text-sm">
@@ -255,6 +311,10 @@ export function OverdueView() {
                               <span key={s} className="inline-flex items-center gap-1"><StageSwatch stage={s} /><span className="tnum">{n}</span> {SHORT[s]}</span>
                             ))}
                           </span>
+                          {(() => {
+                            const n = rows.filter((i) => selected.has(i.id)).length;
+                            return n > 0 && <span className="tnum rounded-badge bg-accent-soft px-1.5 py-0.5 text-xs font-medium text-accent">{n} selected</span>;
+                          })()}
                           {group === "person" && !person && <span className="text-xs text-muted">No email yet</span>}
                           {HEADER_STAGES.includes(badge) && <StageBadge stage={badge} />}
                           <span className="tnum w-16 text-right text-muted">{plural(rows.length, "item")}</span>
@@ -263,12 +323,31 @@ export function OverdueView() {
                     </h2>
                     {open && (
                       <div id={bodyId} role="region" aria-label={`${name}: items`} tabIndex={0} className={`relative overflow-x-auto ${focusRing}`}>
-                        <ItemTable rows={rows} group={group} busyId={busyId} onReceived={received} />
+                        <ItemTable rows={rows} group={group} busyId={busyId} onReceived={received} selected={selected} onToggle={toggleItem} />
                       </div>
                     )}
                   </Panel>
                 );
               })}
+          </div>
+
+          {/* Batch bar: sticks to the bottom of the screen while the list is long. */}
+          <div className="sticky bottom-3 z-20 space-y-2 pt-2">
+            {batchError && <InlineError message={`Draft selected failed: ${batchError} Your selection is kept.`} onDismiss={() => setBatchError(null)} />}
+            <Panel as="div" className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 shadow-lift">
+              <Button variant="primary" onClick={() => void runBatchDraft()} disabled={selected.size === 0 || batching || drafting} aria-busy={batching}>
+                <EnvelopeSimple size={16} weight="bold" aria-hidden="true" />
+                {batching ? "Drafting selected…" : selected.size > 0 ? `Draft selected (${selected.size})` : "Draft selected"}
+              </Button>
+              <p className="tnum text-sm text-ink" aria-live="polite">
+                <span className="font-medium">{selected.size} selected</span>
+                {hiddenSelected > 0 && <span className="text-muted"> ({hiddenSelected} hidden by filters)</span>}
+              </p>
+              <Button variant="ghost" size="sm" onClick={() => setSelected((prev) => new Set([...prev, ...visibleSelectable]))}
+                disabled={allVisibleSelected || visibleSelectable.length === 0 || batching}>Select all actionable</Button>
+              <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())} disabled={selected.size === 0 || batching}>Clear selection</Button>
+              <span className="ml-auto text-xs text-muted">Same contact, one email at the highest stage. Nothing is sent.</span>
+            </Panel>
           </div>
         </div>
       )}
@@ -276,16 +355,74 @@ export function OverdueView() {
   );
 }
 
+/** Result of Draft selected: drafts made (with links) and skipped items with reasons. */
+function BatchSummary({ result, onDismiss, ref }: { result: BatchDraftResult; onDismiss: () => void; ref: React.Ref<HTMLDivElement> }) {
+  const ok = result.generated_count > 0;
+  return (
+    <div ref={ref} tabIndex={-1} className="rounded-card outline-none">
+      <Panel as="div" className="px-4 py-3 text-sm">
+        <div className="flex items-start gap-3">
+          {ok ? <CheckCircle size={18} weight="fill" className="mt-px shrink-0 text-ok" aria-hidden="true" />
+            : <WarningCircle size={18} weight="fill" className="mt-px shrink-0 text-warn" aria-hidden="true" />}
+          <div className="min-w-0 flex-1 space-y-2" role="status">
+            <p className="text-ink">
+              <span className="font-semibold">
+                {ok ? `${plural(result.generated_count, "draft")} created or updated from your selection.` : "No drafts were created."}
+              </span>
+              {result.skipped_count > 0 && ` ${plural(result.skipped_count, "item")} skipped.`} Nothing was sent.{" "}
+              {ok && <Link to={`/drafts?draft=${encodeURIComponent(result.drafts[0].id)}`} className={`rounded-btn font-medium text-accent underline-offset-2 hover:underline ${focusRing}`}>Review drafts</Link>}
+            </p>
+            {ok && (
+              <ul className="flex flex-wrap gap-1.5">
+                {result.drafts.map((d) => (
+                  <li key={d.id}>
+                    <Link to={`/drafts?draft=${encodeURIComponent(d.id)}`}
+                      className={`inline-flex items-center gap-1.5 rounded-btn border border-line px-2 py-1 text-xs text-ink hover:border-line-strong hover:bg-surface-2 ${interactive} ${focusRing}`}>
+                      <span className="font-medium">{d.person}</span>
+                      <StageBadge stage={d.stage} />
+                      <span className="text-muted">{plural(d.item_ids.length, "item")}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {result.skipped_items.length > 0 && (
+              <div>
+                <p className="text-xs font-medium text-ink-2">Skipped</p>
+                <ul className="mt-0.5 space-y-0.5 text-xs text-muted">
+                  {result.skipped_items.map((s, n) => (
+                    <li key={`${s.item_id}-${n}`}>
+                      <span className="font-mono text-ink-2" translate="no">{s.item_id}</span>{" "}
+                      <span className="text-ink-2">{BATCH_SKIP_LABEL[s.reason] ?? s.reason}</span>
+                      {s.message && <>: {s.message}</>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+          <button type="button" onClick={onDismiss} aria-label="Dismiss selection draft summary" className={`rounded-btn p-0.5 text-muted hover:bg-surface-2 hover:text-ink ${interactive} ${focusRing}`}>
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
 const slug = (s: string) => s.replace(/\W+/g, "-");
 const headerId = (key: string) => `group-header-${slug(key)}`;
 
-function ItemTable({ rows, group, busyId, onReceived }:
-  { rows: readonly Item[]; group: Group; busyId: string | null; onReceived: (id: string) => void }) {
+function ItemTable({ rows, group, busyId, onReceived, selected, onToggle }: {
+  rows: readonly Item[]; group: Group; busyId: string | null; onReceived: (id: string) => void;
+  selected: Set<string>; onToggle: (id: string, on: boolean) => void;
+}) {
   return (
     <table className="w-full min-w-[880px] text-sm">
       <thead className="bg-surface-2 text-left text-xs text-muted">
         <tr>
-          <th scope="col" className="w-20 px-4 py-2 font-medium">ID</th>
+          <th scope="col" className="w-10 py-2 pl-4 pr-0"><span className="sr-only">Select</span></th>
+          <th scope="col" className="w-20 px-2 py-2 font-medium">ID</th>
           <th scope="col" className="px-2 py-2 font-medium">Item</th>
           <th scope="col" className="px-2 py-2 font-medium">{group === "project" ? "Owed by" : "Project"}</th>
           <th scope="col" className="px-2 py-2 font-medium">Due date</th>
@@ -298,8 +435,12 @@ function ItemTable({ rows, group, busyId, onReceived }:
       <tbody className="divide-y divide-line">
         {/* Index in the key: a register with a duplicate Item ID must still render every row. */}
         {rows.map((i, n) => (
-          <tr key={`${i.id}-${n}`} className="align-top transition-[background-color] duration-150 hover:bg-surface-2/60">
-            <td className="px-4 py-3 font-mono text-xs text-muted" translate="no">{i.id}</td>
+          <tr key={`${i.id}-${n}`} className={`align-top transition-[background-color] duration-150 ${selected.has(i.id) ? "bg-accent-soft/40" : "hover:bg-surface-2/60"}`}>
+            <td className="py-3 pl-4 pr-0">
+              <Checkbox checked={selected.has(i.id)} onChange={(on) => onToggle(i.id, on)}
+                label={`Select ${i.id}: ${i.item} — ${i.project}`} disabledReason={selectable(i) ? undefined : notSelectableReason(i)} />
+            </td>
+            <td className="px-2 py-3 font-mono text-xs text-muted" translate="no">{i.id}</td>
             <td className="max-w-[26rem] px-2 py-3">
               <p className="break-words font-medium text-ink">{i.item}</p>
               {i.blocking && <p className="mt-0.5 text-xs text-muted">Blocking: {i.blocking}</p>}

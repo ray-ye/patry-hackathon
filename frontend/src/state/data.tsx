@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  api, ApiError, type AutoDraftResult, type Contact, type ContactFields, type DeleteDraftResult,
+  api, ApiError, type AutoDraftResult, type BatchDeleteResult, type BatchDraftResult, type Contact, type ContactFields, type DeleteDraftResult,
   type Draft, type Flag, type Item, type Person, type Settings, type Summary,
 } from "../api";
 import { useHints } from "./hints";
@@ -31,6 +31,8 @@ interface DataActions {
   refresh: () => Promise<void>;
   upload: (file: File) => Promise<void>;
   autoDraftAll: () => Promise<AutoDraftResult>;
+  batchDraft: (itemIds: string[]) => Promise<BatchDraftResult>;
+  batchDeleteDrafts: (draftIds: string[]) => Promise<BatchDeleteResult>;
   markReceived: (id: string) => Promise<void>;
   editDraft: (id: string, edit: { subject: string; body: string }) => Promise<Draft>;
   approve: (id: string) => Promise<Draft>;
@@ -114,6 +116,30 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return res;
   }, [trigger]);
 
+  // Draft selected: returned drafts replace same-id drafts or are added, then
+  // everything is refetched (people, flags and other drafts can change too).
+  const batchDraft = useCallback(async (itemIds: string[]) => {
+    const res = await api.batchDraft(itemIds);
+    setState((s) => {
+      const fresh = new Map(res.drafts.map((d) => [d.id, d]));
+      const kept = s.drafts.map((d) => fresh.get(d.id) ?? d);
+      const added = res.drafts.filter((d) => !s.drafts.some((x) => x.id === d.id));
+      return { ...s, drafts: [...kept, ...added], lastAutoDraft: null };
+    });
+    if (res.generated_count > 0) trigger("first_batch_draft");
+    await refresh();
+    return res;
+  }, [refresh, trigger]);
+
+  const batchDeleteDrafts = useCallback(async (draftIds: string[]) => {
+    const res = await api.batchDeleteDrafts(draftIds);
+    const gone = new Set(res.deleted_ids);
+    setState((s) => ({ ...s, drafts: s.drafts.filter((d) => !gone.has(d.id)) }));
+    if (res.deleted_count > 0) trigger("first_batch_delete_drafts");
+    await refresh();
+    return res;
+  }, [refresh, trigger]);
+
   const markReceived = useCallback(async (id: string) => {
     let removed: Item | undefined;
     // Optimistic: the row leaves the overdue list immediately.
@@ -180,8 +206,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const clearAutoDraft = useCallback(() => setState((s) => ({ ...s, lastAutoDraft: null })), []);
 
   const value = useMemo(
-    () => ({ ...state, refresh, upload, autoDraftAll, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, clearAutoDraft }),
-    [state, refresh, upload, autoDraftAll, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, clearAutoDraft],
+    () => ({ ...state, refresh, upload, autoDraftAll, batchDraft, batchDeleteDrafts, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, clearAutoDraft }),
+    [state, refresh, upload, autoDraftAll, batchDraft, batchDeleteDrafts, markReceived, editDraft, approve, deleteDraft, recover, createContact, updateContact, clearAutoDraft],
   );
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 }

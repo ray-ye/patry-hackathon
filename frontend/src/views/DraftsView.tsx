@@ -1,11 +1,11 @@
-import { CheckCircle, EnvelopeSimple, MagnifyingGlass, PencilSimple, Prohibit, Sparkle, Trash, WarningCircle } from "@phosphor-icons/react";
+import { CheckCircle, EnvelopeSimple, MagnifyingGlass, PencilSimple, Prohibit, Sparkle, Trash, WarningCircle, X } from "@phosphor-icons/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import type { Draft, Item, Person } from "../api";
+import type { BatchDeleteResult, BatchDeleteSkipReason, Draft, Item, Person } from "../api";
 import { AiEditPanel } from "../components/draftAi";
 import {
-  Button, buttonClass, ConfirmDialog, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, ScrollArea, Segmented, SelectField, SourceBadge, StageBadge,
-  StatusPill, ValidationPill, focusRing,
+  Button, buttonClass, Checkbox, ConfirmDialog, EmptyState, InlineError, PageHeader, PageSkeleton, Panel, ScrollArea, Segmented, SelectField, SourceBadge, StageBadge,
+  StatusPill, ValidationPill, focusRing, interactive,
 } from "../components/ui";
 import { blanksLast, EMAIL_STAGES, fmtDate, fmtNum, natCmp, plural, STAGE_LABEL, STAGE_RANK } from "../lib/format";
 import { useData } from "../state/data";
@@ -27,6 +27,8 @@ const ITEM_COMPARE: Record<ItemSort, (a: Item | undefined, b: Item | undefined, 
   id: (_a, _b, ia, ib) => natCmp(ia, ib),
 };
 const byPerson = (a: Draft, b: Draft) => natCmp(a.person, b.person);
+const APPROVED_REASON = "Approved drafts cannot be deleted.";
+const DELETE_SKIP_LABEL: Record<BatchDeleteSkipReason, string> = { approved: "Approved", unknown_draft: "Not found" };
 
 /** Friendly default prefers an internal person (shorter, informal); firm prefers an escalation with a CC. */
 function defaultPair(all: Draft[], people: Person[]): [string, string] {
@@ -48,6 +50,21 @@ export function DraftsView() {
   const [draftError, setDraftError] = useState<string | null>(null);
   const dirty = useRef(false);     // unsaved manual edits
   const proposal = useRef(false);  // an AI edit proposal not yet applied or rejected
+  // Draft selection for Delete selected. Separate from the Overdue item selection.
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [confirmBatch, setConfirmBatch] = useState(false);
+  const [batchDeleting, setBatchDeleting] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [batchResult, setBatchResult] = useState<{ res: BatchDeleteResult; names: Map<string, string> } | null>(null);
+
+  // Drop picked drafts that disappeared or were approved.
+  useEffect(() => {
+    const deletable = new Set(drafts.filter((d) => d.status !== "approved").map((d) => d.id));
+    setPicked((prev) => {
+      const next = new Set([...prev].filter((id) => deletable.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [drafts]);
 
   // Warn before leaving the page with unsaved edits.
   useEffect(() => {
@@ -90,6 +107,40 @@ export function DraftsView() {
     for (const [k, v] of Object.entries(updates)) { if (v) next.set(k, v); else next.delete(k); }
     setParams(next, { replace: true });
   };
+
+  const pickedDrafts = sorted.filter((d) => picked.has(d.id));
+  const visibleDeletable = filtered.filter((d) => d.status !== "approved").map((d) => d.id);
+  const hiddenPicked = pickedDrafts.filter((d) => !filtered.some((f) => f.id === d.id)).length;
+  const allVisiblePicked = visibleDeletable.length > 0 && visibleDeletable.every((id) => picked.has(id));
+  const togglePick = (id: string, on: boolean) => setPicked((prev) => {
+    const next = new Set(prev);
+    if (on) next.add(id); else next.delete(id);
+    return next;
+  });
+
+  async function runBatchDelete() {
+    const ids = pickedDrafts.map((d) => d.id);
+    const names = new Map(pickedDrafts.map((d) => [d.id, d.person]));
+    const openId = (filtered.find((d) => d.id === params.get("draft")) ?? filtered[0])?.id;
+    setBatchDeleting(true); setBatchError(null);
+    try {
+      const res = await data.batchDeleteDrafts(ids);
+      const gone = new Set(res.deleted_ids);
+      // The open draft was deleted: its unsaved edits or AI proposal go with it.
+      if (openId && gone.has(openId)) {
+        dirty.current = false; proposal.current = false;
+        const next = new URLSearchParams(params); next.delete("draft"); setParams(next, { replace: true });
+      }
+      // Deleted ones leave the selection; skipped ones stay selected.
+      setPicked((prev) => new Set([...prev].filter((id) => !gone.has(id))));
+      setBatchResult({ res, names });
+      setConfirmBatch(false);
+    } catch (e) {
+      setBatchError((e as Error).message); // selection is kept; the dialog stays open
+    } finally {
+      setBatchDeleting(false);
+    }
+  }
 
   async function runAutoDraft() {
     setDrafting(true); setDraftError(null);
@@ -153,16 +204,70 @@ export function DraftsView() {
               {filtered.length === drafts.length ? `${plural(drafts.length, "draft")}` : `Showing ${fmtNum(filtered.length)} of ${plural(drafts.length, "draft")}`}
             </p>
           </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <Button variant="danger" onClick={() => { setBatchError(null); setConfirmBatch(true); }} disabled={picked.size === 0 || batchDeleting}>
+              <Trash size={16} aria-hidden="true" />{picked.size > 0 ? `Delete selected (${picked.size})` : "Delete selected"}
+            </Button>
+            <p className="tnum text-sm text-ink" aria-live="polite">
+              <span className="font-medium">{picked.size} selected</span>
+              {hiddenPicked > 0 && <span className="text-muted"> ({hiddenPicked} hidden by filters)</span>}
+            </p>
+            <Button variant="ghost" size="sm" onClick={() => setPicked((prev) => new Set([...prev, ...visibleDeletable]))}
+              disabled={allVisiblePicked || visibleDeletable.length === 0 || batchDeleting}>Select all deletable</Button>
+            <Button variant="ghost" size="sm" onClick={() => setPicked(new Set())} disabled={picked.size === 0 || batchDeleting}>Clear selection</Button>
+          </div>
+          {batchResult && <DeleteSummary {...batchResult} onDismiss={() => setBatchResult(null)} />}
           {filtered.length === 0 ? (
             <EmptyState title="No drafts match these filters" body="Try a different search, stage or status."
               action={<Button onClick={() => setParam({ q: null, stage: null, status: null })}>Clear filters</Button>} />
           ) : (
             <Review drafts={filtered} itemById={itemById} itemSort={itemSort} personByName={personByName} selectedId={params.get("draft")} setParam={setParam}
-              dirty={dirty} proposal={proposal} confirmLeave={confirmLeave} />
+              dirty={dirty} proposal={proposal} confirmLeave={confirmLeave} picked={picked} onPick={togglePick} />
           )}
         </div>
       )}
+      <ConfirmDialog open={confirmBatch} title={`Delete ${plural(pickedDrafts.length, "draft")}? This cannot be undone.`} tone="danger"
+        confirmLabel="Delete" busyLabel="Deleting…" busy={batchDeleting} error={batchError}
+        onConfirm={() => void runBatchDelete()} onCancel={() => setConfirmBatch(false)}>
+        <p className="font-medium text-ink">{pickedDrafts.map((d) => d.person).join(", ")}</p>
+        <ul className="mt-2 list-inside list-disc space-y-1">
+          <li>No email is sent.</li>
+          <li>The items stay overdue until marked received.</li>
+          <li><span className="font-medium text-ink">Auto draft all</span> or <span className="font-medium text-ink">Draft selected</span> can create them again.</li>
+        </ul>
+      </ConfirmDialog>
     </div>
+  );
+}
+
+/** Result of Delete selected: counts, and each skipped draft with its reason. */
+function DeleteSummary({ res, names, onDismiss }: { res: BatchDeleteResult; names: Map<string, string>; onDismiss: () => void }) {
+  return (
+    <Panel as="div" className="px-4 py-3 text-sm">
+      <div className="flex items-start gap-3">
+        {res.deleted_count > 0 ? <CheckCircle size={18} weight="fill" className="mt-px shrink-0 text-ok" aria-hidden="true" />
+          : <WarningCircle size={18} weight="fill" className="mt-px shrink-0 text-warn" aria-hidden="true" />}
+        <div className="min-w-0 flex-1 space-y-1" role="status">
+          <p className="text-ink">
+            <span className="font-semibold">{res.deleted_count > 0 ? `${plural(res.deleted_count, "draft")} deleted.` : "No drafts were deleted."}</span>
+            {res.skipped_count > 0 && ` ${plural(res.skipped_count, "draft")} skipped and still selected.`} Nothing was sent; the items stay overdue.
+          </p>
+          {res.skipped_drafts.length > 0 && (
+            <ul className="space-y-0.5 text-xs text-muted">
+              {res.skipped_drafts.map((s, n) => (
+                <li key={`${s.draft_id}-${n}`}>
+                  <span className="text-ink-2">{names.get(s.draft_id) ?? s.draft_id}</span>{" "}
+                  <span className="text-ink-2">({DELETE_SKIP_LABEL[s.reason] ?? s.reason})</span>{s.message && <>: {s.message}</>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <button type="button" onClick={onDismiss} aria-label="Dismiss delete summary" className={`rounded-btn p-0.5 text-muted hover:bg-surface-2 hover:text-ink ${interactive} ${focusRing}`}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      </div>
+    </Panel>
   );
 }
 
@@ -170,9 +275,9 @@ interface GuardProps {
   dirty: React.MutableRefObject<boolean>; proposal: React.MutableRefObject<boolean>; confirmLeave: () => boolean;
 }
 
-function Review({ drafts, itemById, itemSort, personByName, selectedId, setParam, dirty, proposal, confirmLeave }: {
+function Review({ drafts, itemById, itemSort, personByName, selectedId, setParam, dirty, proposal, picked, onPick }: {
   drafts: Draft[]; itemById: Map<string, Item>; itemSort: ItemSort; personByName: Map<string, Person>; selectedId: string | null;
-  setParam: (u: Record<string, string | null>) => void;
+  setParam: (u: Record<string, string | null>) => void; picked: Set<string>; onPick: (id: string, on: boolean) => void;
 } & GuardProps) {
   const selected = drafts.find((d) => d.id === selectedId) ?? drafts[0];
   // After a delete, select the next draft in the list (or the previous one at the end).
@@ -190,9 +295,13 @@ function Review({ drafts, itemById, itemSort, personByName, selectedId, setParam
           {drafts.map((d) => {
             const active = d.id === selected?.id;
             return (
-              <li key={d.id}>
+              <li key={d.id} className={`flex items-start transition-[background-color,box-shadow] duration-150 ${active ? "bg-surface-2 shadow-[inset_3px_0_0_var(--ink)]" : picked.has(d.id) ? "bg-accent-soft/40" : "hover:bg-surface-2/70 hover:shadow-[inset_3px_0_0_var(--line-strong)]"}`}>
+                <span className="pl-4 pt-3.5">
+                  <Checkbox checked={picked.has(d.id)} onChange={(on) => onPick(d.id, on)} label={`Select draft for ${d.person}: ${d.subject}`}
+                    disabledReason={d.status === "approved" ? APPROVED_REASON : undefined} />
+                </span>
                 <button type="button" onClick={() => setParam({ draft: d.id })} aria-current={active ? "true" : undefined}
-                  className={`block w-full cursor-pointer px-4 py-3 text-left transition-[background-color,box-shadow] duration-150 ${focusRing} ${active ? "bg-surface-2 shadow-[inset_3px_0_0_var(--ink)]" : "hover:bg-surface-2/70 hover:shadow-[inset_3px_0_0_var(--line-strong)]"}`}>
+                  className={`block min-w-0 flex-1 cursor-pointer py-3 pl-3 pr-4 text-left ${focusRing}`}>
                   <span className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate font-medium text-ink">{d.person}</span>
                     <StatusPill status={d.status} />
