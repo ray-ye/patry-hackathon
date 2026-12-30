@@ -1,7 +1,7 @@
-"""AI provider chain. Default order: Gemini, Groq, Anthropic (Claude Haiku), OpenAI.
+"""AI provider chain. Default order: Gemini, Anthropic, OpenAI.
 
 Each provider is tried only if its key is set. AI_PROVIDERS picks the providers and their
-order, e.g. AI_PROVIDERS=anthropic (Claude only) or AI_PROVIDERS=openai,gemini.
+order, e.g. AI_PROVIDERS=anthropic or AI_PROVIDERS=openai,gemini.
 Stub mode when no configured provider has a key, or AI_MODE=stub.
 
 Keys come only from environment (backend/.env). They are never logged or returned.
@@ -14,7 +14,7 @@ from typing import Callable
 import httpx
 
 TIMEOUT = 30.0
-DEFAULT_ORDER = "gemini,groq,anthropic,openai"
+DEFAULT_ORDER = "gemini,anthropic,openai"
 
 
 class AIUnavailable(Exception):
@@ -59,7 +59,7 @@ def _anthropic(system: str, prompt: str) -> str:
 
 
 def _openai_compatible(name: str, url: str, key_env: str, model: str) -> Callable[[str, str], str]:
-    """Groq and OpenAI share the Chat Completions request/response shape."""
+    """OpenAI Chat Completions request/response shape."""
     def call(system: str, prompt: str) -> str:
         r = httpx.post(
             url,
@@ -78,9 +78,6 @@ def _providers() -> dict[str, tuple[str, Callable[[str, str], str]]]:
     """name -> (key env var, call). Built per call so model env changes apply on restart/tests."""
     return {
         "gemini": ("GEMINI_API_KEY", _gemini),
-        "groq": ("GROQ_API_KEY", _openai_compatible(
-            "groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY",
-            os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"))),
         "anthropic": ("ANTHROPIC_API_KEY", _anthropic),
         "openai": ("OPENAI_API_KEY", _openai_compatible(
             "openai", "https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY",

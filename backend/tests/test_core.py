@@ -245,7 +245,7 @@ def test_ai_good_on_retry(client, monkeypatch):
 
 def test_ai_unavailable_uses_template(client, monkeypatch):
     from app import ai, drafts, rules, store as st
-    _live(monkeypatch, [ai.AIUnavailable("Gemini HTTP 500; Groq HTTP 429")])
+    _live(monkeypatch, [ai.AIUnavailable("Gemini HTTP 500; OpenAI HTTP 429")])
     s = st.get()
     tara = next(p for p in rules.build_people(s) if p.name == "Tara Nguyen")
     d = drafts.generate_for(s, tara)
